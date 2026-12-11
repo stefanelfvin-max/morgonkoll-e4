@@ -276,6 +276,10 @@ const API_KEY = "1ef9a5749111400c9f3a28ecc316ca32";
 // Mätvärden äldre än så här räknas inte i bedömningen (stationerna rapporterar ca var 10:e min)
 const MAX_AGE_MIN = 30;
 
+// Vatten på vägbanan räknas som blixthalka först vid denna yttemperatur.
+// E4 saltas – saltlake fryser inte vid några få minusgrader. Prototypvärde, utvärderas.
+const WATER_FREEZE_LIMIT = -4;
+
 // Sikt under så här många meter ger röd varning
 const VIS_LIMIT = 500;
 
@@ -491,7 +495,7 @@ function updateMorningBanner(roads, stations, errors) {
   });
 
   // --- Vägväderstationer: blixthalka och sikt ---
-  // Blixthalka = fukt som fryser på kall vägbana (SMHI): underkylt regn, eller vatten på yta ≤ 0 °C.
+  // Blixthalka = fukt som fryser på kall vägbana (SMHI): underkylt regn, eller vatten på yta ≤ WATER_FREEZE_LIMIT.
   let minSurfTemp = null;
   const waterOnCold = [];
   const freezingRain = [];
@@ -503,14 +507,14 @@ function updateMorningBanner(roads, stations, errors) {
     const surf = obs.Surface?.Temperature?.Value;
     const vis = obs.Air?.VisibleDistance?.Value;
 
-    if (surf !== undefined && surf <= 0 && obs.Surface?.Water) waterOnCold.push(p.Name);
+    if (surf !== undefined && surf <= WATER_FREEZE_LIMIT && obs.Surface?.Water) waterOnCold.push(`${p.Name} ${surf} °C`);
     if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation)) freezingRain.push(p.Name);
     if (vis !== undefined && vis < VIS_LIMIT) poorVis.push(`${p.Name} ${vis} m`);
     if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) minSurfTemp = surf;
   });
 
   if (freezingRain.length) raise("danger", `Blixthalka – underkylt regn vid ${freezingRain.join(", ")}`);
-  if (waterOnCold.length)  raise("danger", `Blixthalka – vatten på minusgradig vägbana vid ${waterOnCold.join(", ")}`);
+  if (waterOnCold.length)  raise("danger", `Blixthalka – vatten på vägbana vid ${WATER_FREEZE_LIMIT} °C eller kallare: ${waterOnCold.join(", ")}`);
   if (poorVis.length)      raise("danger", `Dålig sikt (under ${VIS_LIMIT} m): ${poorVis.join(", ")}`);
 
   // Inga varningar MEN något anrop misslyckades → kan inte bekräfta grönt
