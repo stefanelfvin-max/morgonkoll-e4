@@ -276,8 +276,8 @@ const API_KEY = "1ef9a5749111400c9f3a28ecc316ca32";
 // Mätvärden äldre än så här räknas inte i bedömningen (stationerna rapporterar ca var 10:e min)
 const MAX_AGE_MIN = 30;
 
-// Frostrisk när vägytan är högst så här många grader över daggpunkten (säkerhetsmarginal)
-const FROST_MARGIN = 0.5;
+// Sikt under så här många meter ger röd varning
+const VIS_LIMIT = 500;
 
 // Trafikverkets nederbördskoder → svenska. Okänd kod visas som den är.
 const PRECIP_SV = {
@@ -301,66 +301,39 @@ function precipText(code) {
 // Sökruta som täcker E4 från Jönåker/Nyköping via Tystberga upp till Södertälje
 const BBOX = "16.70 58.65, 17.66 59.205";
 
-// Sidovägar och dublettsensorer som filtreras bort
-const EXCLUDED_STATIONS = [
-  "fjärryta",
-  "turinge",
-  "mölnbo",
-  "grinda",
-  "brohagen",
-  "björkvik",
-  "gnesta",
-  "stigtomta",
-  "oxbacken",
-  "oxelösund",
-  "vrå",
-  "bergshammar",
-  "bettna",
-  "vrena"
+// VITLISTA: bara det som står här visas. Namnen måste stämma exakt (gemener).
+// Ordningen i listan = körordning söderifrån. Lägg till en sträcka = lägg till ett objekt.
+const ROUTES = [
+  {
+    name: "Tystberga–Nyköping",
+    stations: ["svärta"],
+    cameras:  ["svärta"]
+  },
+  {
+    name: "Tystberga–Södertälje",
+    stations: ["brohagen", "lillsjön", "järna", "södertälje"],
+    cameras:  ["brohagen", "lillsjön", "järna", "pershagen"]
+  }
+  // { name: "Runtuna–Nyköping", stations: [...], cameras: [...] }  ← när vägen är känd
 ];
 
-// Vitlista för sträckan norr om Nyköping (söder om latitud 58.80 släpps alla kameror igenom)
-const ALLOWED_NORTH_CAMERAS = [
-  "svärta",
-  "tystberga",
-  "sillekrog",
-  "lästringe",
-  "vagnhärad",
-  "lillsjön",
-  "järna",
-  "saltskog",
-  "södertälje"
-];
+// Hitta position (för sortering) och sträcka för ett namn. kind = "stations" eller "cameras".
+function lookup(name, kind) {
+  const key = (name || "").trim().toLowerCase();
+  let idx = 0;
+  for (const route of ROUTES) {
+    for (const n of route[kind]) {
+      if (n === key) return { idx, route: route.name };
+      idx++;
+    }
+  }
+  return null; // finns inte i vitlistan
+}
 
-const EXCLUDED_CAMERAS = [
-  "östra",
-  "västra",
-  "almnäs",
-  "fornhöjden",
-  "viksängen",
-  "hagaberg",
-  "sofiehill",
-  "motorvägsbron"
-];
-
-const ROUTE_ORDER = [
-  "jönåker",
-  "enstaberga",
-  "kungshagen",
-  "hållet",
-  "gumsbacken",
-  "nyköping",
-  "påljungshage",
-  "svärta",
-  "tystberga",
-  "sillekrog",
-  "lästringe",
-  "vagnhärad",
-  "lillsjön",
-  "järna",
-  "saltskog",
-  "södertälje"
-];
+// Trafikverkets varningstexter som ger varning. Allt annat (t.ex. "Risk för halka") ignoreras.
+const ROAD_WARN_DANGER = ["hal vägbana"];          // Trafikverkets starkare halkvarning
+const ROAD_WARN_VIS    = ["snörök", "snödrev"];    // påverkar sikten
+const ROAD_WARN_RUTS   = ["spår"];                 // matchar t.ex. "Spårigt" om det dyker upp
 
 const map = L.map("map").setView([58.90, 17.25], 9);
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
@@ -500,73 +473,45 @@ function updateMorningBanner(roads, stations, errors) {
     if (RANK[newLevel] > RANK[level]) level = newLevel;
   }
 
+  // --- Trafikverkets väglag ---
+  // Varnar bara för toppklasserna och vissa varningstexter. "Besvärligt (risk för)"
+  // och "Risk för halka" är vanlig vinterhalka och ger INTE varning (för många falsklarm).
+  const minorRisk = []; // vanlig halkrisk – visas som info i grönt läge
   roads.forEach(r => {
     const code = r.ConditionCode || 1;
-    const txt = `${r.ConditionText} (${r.LocationText || "E4"})`;
-    if (code >= 3) raise("danger", txt);
-    else if (code === 2) raise("warn", txt);
+    const where = r.LocationText || "E4";
+    const texts = (r.Warning || []).map(w => w.toLowerCase());
+    const has = list => texts.some(t => list.some(k => t.includes(k)));
+
+    if (code >= 3) raise("danger", `${r.ConditionText} (${where})`);   // Mycket besvärligt / Is- och snövägbana
+    if (has(ROAD_WARN_DANGER)) raise("danger", `Hal vägbana (${where})`);
+    if (has(ROAD_WARN_VIS))    raise("warn", `Nedsatt sikt – ${r.Warning.join(", ")} (${where})`);
+    if (has(ROAD_WARN_RUTS))   raise("warn", `Spårigt (${where})`);
+    if (code === 2) minorRisk.push(where);
   });
 
+  // --- Vägväderstationer: blixthalka och sikt ---
+  // Blixthalka = fukt som fryser på kall vägbana (SMHI): underkylt regn, eller vatten på yta ≤ 0 °C.
   let minSurfTemp = null;
-  let minVis = null;
-  let iceOrSnowStations = [];
-  let waterOnColdStations = [];   // vatten på yta ≤ 0 °C → is
-  let freezingRainStations = [];  // underkylt regn/dugg
-  let frostStations = [];         // vägyta ≤ 0 °C och nära/under daggpunkten
+  const waterOnCold = [];
+  const freezingRain = [];
+  const poorVis = [];
 
   stations.forEach(p => {
     const obs = p.Observation;
     if (!obs) return;
     const surf = obs.Surface?.Temperature?.Value;
     const vis = obs.Air?.VisibleDistance?.Value;
-    const dew = obs.Air?.Dewpoint?.Value;
 
-    if (surf !== undefined && surf <= 0) {
-      if (obs.Surface?.Water) waterOnColdStations.push(p.Name);
-      // Luftens fukt fryser på vägytan när ytan är kallare än daggpunkten
-      if (dew !== undefined && surf - dew <= FROST_MARGIN) frostStations.push(p.Name);
-    }
-    if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation)) {
-      freezingRainStations.push(p.Name);
-    }
-
-    if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) {
-      minSurfTemp = surf;
-    }
-    if (vis !== undefined && (minVis === null || vis < minVis)) {
-      minVis = vis;
-    }
-    if (obs.Surface?.Ice || obs.Surface?.Snow) {
-      iceOrSnowStations.push(p.Name);
-    }
+    if (surf !== undefined && surf <= 0 && obs.Surface?.Water) waterOnCold.push(p.Name);
+    if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation)) freezingRain.push(p.Name);
+    if (vis !== undefined && vis < VIS_LIMIT) poorVis.push(`${p.Name} ${vis} m`);
+    if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) minSurfTemp = surf;
   });
 
-  // Konkreta halkorsaker – var och en är en egen varning
-  if (iceOrSnowStations.length) {
-    raise("danger", `Is/snö på vägbanan vid ${iceOrSnowStations.join(", ")}`);
-  }
-  if (waterOnColdStations.length) {
-    raise("danger", `Vatten på minusgradig vägbana – isbildning vid ${waterOnColdStations.join(", ")}`);
-  }
-  if (freezingRainStations.length) {
-    raise("danger", `Underkylt regn vid ${freezingRainStations.join(", ")}`);
-  }
-  if (frostStations.length) {
-    raise("warn", `Risk för frosthalka (vägyta under daggpunkten) vid ${frostStations.join(", ")}`);
-  }
-
-  // Allmän kyla – bara om ingen konkret orsak redan hittats, annars blir det dubbelt
-  const specificFound = iceOrSnowStations.length || waterOnColdStations.length ||
-                        freezingRainStations.length || frostStations.length;
-  if (!specificFound && minSurfTemp !== null && minSurfTemp <= 0.5) {
-    raise("warn", `Kall vägyta (${minSurfTemp} °C) – risk för halka`);
-  }
-
-  if (minVis !== null && minVis < 500) {
-    raise("danger", `Mycket dålig sikt (${minVis} m)`);
-  } else if (minVis !== null && minVis < 1500) {
-    raise("warn", `Nedsatt sikt (${minVis} m)`);
-  }
+  if (freezingRain.length) raise("danger", `Blixthalka – underkylt regn vid ${freezingRain.join(", ")}`);
+  if (waterOnCold.length)  raise("danger", `Blixthalka – vatten på minusgradig vägbana vid ${waterOnCold.join(", ")}`);
+  if (poorVis.length)      raise("danger", `Dålig sikt (under ${VIS_LIMIT} m): ${poorVis.join(", ")}`);
 
   // Inga varningar MEN något anrop misslyckades → kan inte bekräfta grönt
   if (level === "ok" && errors.length) level = "unknown";
@@ -574,18 +519,19 @@ function updateMorningBanner(roads, stations, errors) {
   banner.className = "status-banner status-" + level;
 
   if (level === "danger") {
-    title.textContent = "Varning: Besvärligt väglag / halkrisk på E4";
+    title.textContent = "Varning: Blixthalka, dålig sikt eller mycket besvärligt väglag";
     details.textContent = warnings.join(" • ");
   } else if (level === "warn") {
-    title.textContent = "Observera: Risk för halka eller nedsatt sikt";
+    title.textContent = "Observera: Nedsatt sikt eller spårigt";
     details.textContent = warnings.join(" • ");
   } else if (level === "unknown") {
     title.textContent = "Inga varningar hittade – men datan är ofullständig";
     details.textContent = "Någon del kunde inte hämtas (se felrutan). Grönt kan inte bekräftas.";
   } else {
-    title.textContent = "Grönt ljus: Normalt väglag och god sikt längs E4";
-    const tempTxt = minSurfTemp !== null ? `Lägsta vägytetemperatur: ${minSurfTemp} °C.` : "";
-    details.textContent = `Inga halkvarningar rapporterade mellan Nyköping och Södertälje. ${tempTxt}`;
+    title.textContent = "Inga varningar längs E4";
+    const tempTxt = minSurfTemp !== null ? ` Lägsta vägytetemperatur: ${minSurfTemp} °C.` : "";
+    const riskTxt = minorRisk.length ? ` Trafikverket: risk för halka (${minorRisk.join(", ")}) – kör efter väglaget.` : "";
+    details.textContent = `Ingen blixthalka, dålig sikt eller mycket besvärligt väglag.${riskTxt}${tempTxt}`;
   }
 }
 
@@ -605,23 +551,14 @@ function renderRoad(items) {
   }).join("");
 }
 
-function getRouteIndex(name) {
-  const lower = (name || "").toLowerCase();
-  const idx = ROUTE_ORDER.findIndex(stop => lower.includes(stop));
-  return idx === -1 ? 999 : idx;
-}
-
 function renderWeather(points) {
   const el = document.getElementById("weatherList");
   weatherLayer.clearLayers();
 
+  // Bara stationer i vitlistan, i körordning
   const valid = points
-    .filter(p => p.Observation)
-    .filter(p => {
-      const lower = (p.Name || "").toLowerCase();
-      return !EXCLUDED_STATIONS.some(ex => lower.includes(ex));
-    })
-    .sort((a, b) => getRouteIndex(a.Name) - getRouteIndex(b.Name));
+    .filter(p => p.Observation && lookup(p.Name, "stations"))
+    .sort((a, b) => lookup(a.Name, "stations").idx - lookup(b.Name, "stations").idx);
 
   if (!valid.length) {
     el.innerHTML = '<span class="meta">Inga mätstationer hittades.</span>';
@@ -670,7 +607,7 @@ function renderWeather(points) {
 
     return `
       <div class="item">
-        <div><strong>${p.Name}</strong></div>
+        <div><strong>${p.Name}</strong> <span class="meta">· ${lookup(p.Name, "stations").route}</span></div>
         <div>Luft: <strong>${air} °C</strong> | Vägyta: <strong>${surf} °C</strong></div>
         ${dew !== undefined ? `<div>Daggpunkt: ${dew} °C</div>` : ""}
         ${visHtml}
@@ -700,18 +637,10 @@ function renderCameras(cams) {
     fillOpacity: 0.95
   }).bindPopup("<strong>Tystberga (E4)</strong><br><small>Hemposition – söderut mot Nyköping, norrut mot Södertälje</small>").addTo(homeLayer);
 
+  // Bara kameror i vitlistan, i körordning
   const filtered = cams
-    .filter(c => {
-      const lower = (c.Name || "").toLowerCase();
-      if (EXCLUDED_CAMERAS.some(ex => lower.includes(ex))) return false;
-
-      const coords = parsePointWKT(c.Geometry?.WGS84);
-      // Släpp igenom ALLA kameror söder om latitud 58.80 för full Nyköpings-koll
-      if (coords && coords[0] < 58.80) return true;
-
-      return ALLOWED_NORTH_CAMERAS.some(allow => lower.includes(allow));
-    })
-    .sort((a, b) => getRouteIndex(a.Name) - getRouteIndex(b.Name));
+    .filter(c => lookup(c.Name, "cameras"))
+    .sort((a, b) => lookup(a.Name, "cameras").idx - lookup(b.Name, "cameras").idx);
 
   const bounds = [tystbergaCoords];
 
@@ -720,6 +649,10 @@ function renderCameras(cams) {
     return bounds;
   }
 
+  // Tidsstämpel i bild-URL:en så att webbläsaren inte visar en gammal cachad bild
+  const stamp = Date.now();
+  const photo = url => url ? `${url}${url.includes("?") ? "&" : "?"}t=${stamp}` : "";
+
   el.innerHTML = filtered.map(c => {
     const coords = parsePointWKT(c.Geometry?.WGS84);
     if (coords) {
@@ -727,7 +660,7 @@ function renderCameras(cams) {
       const popupHtml = `
         <strong>${c.Name}</strong><br>
         <small>${c.Description || ""}</small>
-        <img src="${c.PhotoUrl}" alt="${c.Name}">
+        <img src="${photo(c.PhotoUrl)}" alt="${c.Name}">
         <small>Bild tagen: ${formatTime(c.PhotoTime)}</small>
       `;
       L.marker(coords).bindPopup(popupHtml).addTo(cameraLayer);
@@ -735,7 +668,7 @@ function renderCameras(cams) {
 
     return `
       <div class="cam-card">
-        <img src="${c.PhotoUrl}" alt="${c.Name}" loading="lazy">
+        <img src="${photo(c.PhotoUrl)}" alt="${c.Name}" loading="lazy">
         <div class="cam-info">
           <strong>${c.Name}</strong>
           <div class="meta">${c.Description || ""}</div>
