@@ -341,7 +341,15 @@ function lookup(name, kind) {
 // Trafikverkets varningstexter som ger varning. Allt annat (t.ex. "Risk för halka") ignoreras.
 const ROAD_WARN_DANGER = ["hal vägbana"];          // Trafikverkets starkare halkvarning
 const ROAD_WARN_VIS    = ["snörök", "snödrev"];    // påverkar sikten
-const ROAD_WARN_RUTS   = ["spår"];                 // matchar t.ex. "Spårigt" om det dyker upp
+
+// Trafikverkets vägbanetillstånd (ConditionInfo) som räknas som spårigt. Exakt matchning,
+// så "fläckvis …" ingår INTE (förekommer 4–7 ggr oftare → falsklarm).
+const ROAD_INFO_RUTS = ["moddsträngar", "moddig vägbana", "is med bart i hjulspår"];
+
+// Trafikverkets orsaker (Cause) som betyder blixthalka
+const CAUSE_FLASH = ["underkylt regn"];
+// Återfrysning: båda orsakerna samtidigt (egen tolkning, utvärderas)
+const CAUSE_REFREEZE = ["smältvatten", "fallande temperatur"];
 
 const map = L.map("map").setView([58.90, 17.25], 9);
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
@@ -490,11 +498,18 @@ function updateMorningBanner(roads, stations, errors) {
     const where = r.LocationText || "E4";
     const texts = (r.Warning || []).map(w => w.toLowerCase());
     const has = list => texts.some(t => list.some(k => t.includes(k)));
+    const causes = (r.Cause || []).map(c => c.trim().toLowerCase());
+    const infos  = (r.ConditionInfo || []).map(c => c.trim().toLowerCase());
 
     if (code >= 3) raise("danger", `${r.ConditionText} (${where})`);   // Mycket besvärligt / Is- och snövägbana
     if (has(ROAD_WARN_DANGER)) raise("danger", `Hal vägbana (${where})`);
     if (has(ROAD_WARN_VIS))    raise("warn", `Nedsatt sikt – ${r.Warning.join(", ")} (${where})`);
-    if (has(ROAD_WARN_RUTS))   raise("warn", `Spårigt (${where})`);
+    if (CAUSE_FLASH.some(c => causes.includes(c)))
+      raise("danger", `Blixthalka – Trafikverket: underkylt regn (${where})`);
+    if (CAUSE_REFREEZE.every(c => causes.includes(c)))
+      raise("danger", `Blixthalka – smältvatten och fallande temperatur (${where})`);
+    const ruts = (r.ConditionInfo || []).filter(c => ROAD_INFO_RUTS.includes(c.trim().toLowerCase()));
+    if (ruts.length) raise("warn", `Spårigt – ${ruts.join(", ")} (${where})`);
     if (code === 2) minorRisk.push(where);
   });
 
@@ -539,7 +554,7 @@ function updateMorningBanner(roads, stations, errors) {
     title.textContent = "Varning: Blixthalka, dålig sikt eller mycket besvärligt väglag";
     details.textContent = warnings.join(" • ");
   } else if (level === "warn") {
-    title.textContent = "Observera: Nedsatt sikt eller spårigt";
+    title.textContent = "Observera: Nedsatt sikt eller spårig vägbana";
     details.textContent = warnings.join(" • ");
   } else if (level === "unknown") {
     title.textContent = "Inga varningar hittade – men datan är ofullständig";
@@ -563,6 +578,9 @@ function renderRoad(items) {
         <span class="badge ${badgeClass}">${r.ConditionText || "Okänt väglag"}</span>
         <div><strong>${r.LocationText || "E4"}</strong></div>
         ${r.Warning?.length ? `<div style="color:#fbbf24;font-size:0.9rem;">Varning: ${r.Warning.join(", ")}</div>` : ""}
+        ${r.ConditionInfo?.length ? `<div>Vägbana: ${r.ConditionInfo.join(", ")}</div>` : ""}
+        ${r.Cause?.length ? `<div>Orsak: ${r.Cause.join(", ")}</div>` : ""}
+        ${r.Measurement?.length ? `<div class="meta">Åtgärd: ${r.Measurement.join(" · ")}</div>` : ""}
         <div class="meta">Uppdaterad: ${formatTime(r.ModifiedTime)}</div>
       </div>`;
   }).join("");
