@@ -76,6 +76,11 @@
     border-color: var(--danger);
     color: #fecaca;
   }
+  .status-unknown {
+    background: rgba(139, 148, 158, 0.15);
+    border-color: var(--muted);
+    color: var(--text);
+  }
   .status-title {
     font-size: 1.05rem;
     font-weight: 700;
@@ -408,7 +413,7 @@ async function fetchAll() {
     map.fitBounds(allBounds, { padding: [35, 35] });
   }
 
-  updateMorningBanner(roads, validStations);
+  updateMorningBanner(roads, validStations, errors);
 
   if (errors.length) {
     showError("Delvis fel: " + errors.join(" | "));
@@ -418,10 +423,18 @@ async function fetchAll() {
   document.getElementById("lastUpdated").textContent = `Senast uppdaterad kl. ${nu}`;
 }
 
-function updateMorningBanner(roads, stations) {
+function updateMorningBanner(roads, stations, errors) {
   const banner = document.getElementById("statusBanner");
   const title = document.getElementById("statusTitle");
   const details = document.getElementById("statusDetails");
+
+  // Utan stationsdata vet vi ingenting – visa aldrig grönt då
+  if (stations.length === 0) {
+    banner.className = "status-banner status-unknown";
+    title.textContent = "Okänt läge – ingen mätdata från vägväderstationerna";
+    details.textContent = "Bedöm inte väglaget utifrån sidan just nu. Prova att uppdatera.";
+    return;
+  }
 
   const warnings = [];
   let level = "ok"; // ok, warn, danger
@@ -474,6 +487,9 @@ function updateMorningBanner(roads, stations) {
     warnings.push(`Nedsatt sikt (${minVis} m)`);
   }
 
+  // Inga varningar MEN något anrop misslyckades → kan inte bekräfta grönt
+  if (level === "ok" && errors.length) level = "unknown";
+
   banner.className = "status-banner status-" + level;
 
   if (level === "danger") {
@@ -482,6 +498,9 @@ function updateMorningBanner(roads, stations) {
   } else if (level === "warn") {
     title.textContent = "Observera: Risk för halka eller nedsatt sikt";
     details.textContent = warnings.join(" • ");
+  } else if (level === "unknown") {
+    title.textContent = "Inga varningar hittade – men datan är ofullständig";
+    details.textContent = "Någon del kunde inte hämtas (se felrutan). Grönt kan inte bekräftas.";
   } else {
     title.textContent = "Grönt ljus: Normalt väglag och god sikt längs E4";
     const tempTxt = minSurfTemp !== null ? `Lägsta vägytetemperatur: ${minSurfTemp} °C.` : "";
