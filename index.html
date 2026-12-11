@@ -470,15 +470,19 @@ function updateMorningBanner(roads, stations, errors) {
   const warnings = [];
   let level = "ok"; // ok, warn, danger, unknown
 
+  // Varje varning sparas ALLTID. Nivån höjs bara om den nya är allvarligare –
+  // den sänks aldrig. Då kan ingen varning tränga undan en annan.
+  const RANK = { ok: 0, warn: 1, danger: 2 };
+  function raise(newLevel, text) {
+    warnings.push(text);
+    if (RANK[newLevel] > RANK[level]) level = newLevel;
+  }
+
   roads.forEach(r => {
     const code = r.ConditionCode || 1;
-    if (code >= 3) {
-      level = "danger";
-      warnings.push(`${r.ConditionText} (${r.LocationText || "E4"})`);
-    } else if (code === 2 && level !== "danger") {
-      level = "warn";
-      warnings.push(`${r.ConditionText} (${r.LocationText || "E4"})`);
-    }
+    const txt = `${r.ConditionText} (${r.LocationText || "E4"})`;
+    if (code >= 3) raise("danger", txt);
+    else if (code === 2) raise("warn", txt);
   });
 
   let minSurfTemp = null;
@@ -502,20 +506,17 @@ function updateMorningBanner(roads, stations, errors) {
     }
   });
 
+  // Is/snö uppmätt är allvarligare än bara kall yta – därför else if här
   if (iceOrSnowStations.length) {
-    level = "danger";
-    warnings.push(`Is/snö på vägbanan vid ${iceOrSnowStations.join(", ")}`);
-  } else if (minSurfTemp !== null && minSurfTemp <= 0.5 && level === "ok") {
-    level = "warn";
-    warnings.push(`Kall vägyta (${minSurfTemp} °C) – risk för halka`);
+    raise("danger", `Is/snö på vägbanan vid ${iceOrSnowStations.join(", ")}`);
+  } else if (minSurfTemp !== null && minSurfTemp <= 0.5) {
+    raise("warn", `Kall vägyta (${minSurfTemp} °C) – risk för halka`);
   }
 
   if (minVis !== null && minVis < 500) {
-    level = "danger";
-    warnings.push(`Mycket dålig sikt (${minVis} m)`);
-  } else if (minVis !== null && minVis < 1500 && level === "ok") {
-    level = "warn";
-    warnings.push(`Nedsatt sikt (${minVis} m)`);
+    raise("danger", `Mycket dålig sikt (${minVis} m)`);
+  } else if (minVis !== null && minVis < 1500) {
+    raise("warn", `Nedsatt sikt (${minVis} m)`);
   }
 
   // Inga varningar MEN något anrop misslyckades → kan inte bekräfta grönt
