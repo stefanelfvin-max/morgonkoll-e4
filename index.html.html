@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Morgonkoll E4: Nyköping – Tystberga – Södertälje</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --bg: #11161d;
+    --card: #1a222d;
+    --border: #2c3849;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #3b82f6;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    padding: 20px;
+    line-height: 1.45;
+  }
+  .container { max-width: 1100px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 16px;
+    margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 1.4rem; }
+  .subtitle { color: var(--muted); font-size: 0.9rem; }
+  button {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    padding: 9px 16px;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { opacity: 0.9; }
+
+  /* Morgonbanner */
+  .status-banner {
+    padding: 14px 18px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .status-ok {
+    background: rgba(34, 197, 94, 0.14);
+    border-color: var(--ok);
+    color: #bbf7d0;
+  }
+  .status-warn {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: var(--warn);
+    color: #fde68a;
+  }
+  .status-danger {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: var(--danger);
+    color: #fecaca;
+  }
+  .status-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+  .status-details {
+    font-size: 0.9rem;
+    opacity: 0.92;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+  }
+  .card h2 {
+    margin: 0 0 12px 0;
+    font-size: 1.05rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  .item {
+    padding: 10px 0;
+    border-bottom: 1px solid #232d3b;
+  }
+  .item:last-child { border-bottom: none; padding-bottom: 0; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .badge-ok { background: rgba(34,197,94,0.15); color: var(--ok); }
+  .badge-warn { background: rgba(245,158,11,0.15); color: var(--warn); }
+  .badge-danger { background: rgba(239,68,68,0.15); color: var(--danger); }
+  .meta { color: var(--muted); font-size: 0.82rem; }
+
+  #map {
+    height: 410px;
+    width: 100%;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    margin-bottom: 10px;
+    background: #1a222d;
+  }
+  .map-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-bottom: 24px;
+  }
+  .legend-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+  .temp-pin {
+    background: #1e293b;
+    color: #f8fafc;
+    border: 2px solid #38bdf8;
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+    text-align: center;
+  }
+  .temp-pin.warm {
+    border-color: #22c55e;
+  }
+
+  .leaflet-popup-content {
+    color: #11161d;
+    margin: 10px;
+  }
+  .leaflet-popup-content img {
+    width: 220px;
+    height: 130px;
+    object-fit: cover;
+    border-radius: 4px;
+    display: block;
+    margin-top: 6px;
+  }
+  .cam-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+  }
+  .cam-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .cam-card img {
+    width: 100%;
+    height: 180px;
+    object-fit: cover;
+    display: block;
+    background: #000;
+  }
+  .cam-info { padding: 10px 12px; }
+  .error {
+    background: rgba(239,68,68,0.15);
+    border: 1px solid var(--danger);
+    color: #fca5a5;
+    padding: 12px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+    display: none;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>Morgonkoll E4: Nyköping – Tystberga – Södertälje</h1>
+      <div class="subtitle" id="lastUpdated">Hämtar data...</div>
+    </div>
+    <button onclick="fetchAll()">Uppdatera nu</button>
+  </header>
+
+  <div class="error" id="errorBox"></div>
+
+  <div class="status-banner" id="statusBanner">
+    <div class="status-title" id="statusTitle">Analyserar vägförhållanden...</div>
+    <div class="status-details" id="statusDetails">Hämtar mätvärden från Trafikverket.</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Väglag på E4</h2>
+      <div id="roadList"><span class="meta">Laddar...</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Vägväderstationer (Nyköping – Södertälje)</h2>
+      <div id="weatherList"><span class="meta">Laddar...</span></div>
+    </div>
+  </div>
+
+  <h2 style="font-size:1.1rem; margin-bottom:10px;">Karta: Kameror, väderstationer & Tystberga längs E4</h2>
+  <div id="map"></div>
+  <div class="map-legend">
+    <span><span class="legend-dot" style="background:#22c55e;"></span>Tystberga (hemposition)</span>
+    <span><span class="legend-dot" style="background:#3b82f6;"></span>Vägkameror (klicka för bild)</span>
+    <span><span class="legend-dot" style="background:#38bdf8;"></span>Vägväderstationer (vägyta °C)</span>
+  </div>
+
+  <h2 style="font-size:1.1rem; margin-bottom:12px;">Vägkameror längs E4 (söderifrån → norrut)</h2>
+  <div class="cam-grid" id="cameraGrid"></div>
+</div>
+
+<script>
+const ENDPOINT = "https://api.trafikinfo.trafikverket.se/v2/data.json";
+const API_KEY = "1ef9a5749111400c9f3a28ecc316ca32";
+
+// Sökruta som täcker E4 från Jönåker/Nyköping via Tystberga upp till Södertälje
+const BBOX = "16.70 58.65, 17.66 59.205";
+
+// Sidovägar och dublettsensorer som filtreras bort
+const EXCLUDED_STATIONS = [
+  "fjärryta",
+  "turinge",
+  "mölnbo",
+  "grinda",
+  "brohagen",
+  "björkvik",
+  "gnesta",
+  "stigtomta",
+  "oxbacken",
+  "oxelösund",
+  "vrå",
+  "bergshammar",
+  "bettna",
+  "vrena"
+];
+
+// Vitlista för sträckan norr om Nyköping (söder om latitud 58.80 släpps alla kameror igenom)
+const ALLOWED_NORTH_CAMERAS = [
+  "svärta",
+  "tystberga",
+  "sillekrog",
+  "lästringe",
+  "vagnhärad",
+  "lillsjön",
+  "järna",
+  "saltskog",
+  "södertälje"
+];
+
+const EXCLUDED_CAMERAS = [
+  "östra",
+  "västra",
+  "almnäs",
+  "fornhöjden",
+  "viksängen",
+  "hagaberg",
+  "sofiehill",
+  "motorvägsbron"
+];
+
+const ROUTE_ORDER = [
+  "jönåker",
+  "enstaberga",
+  "kungshagen",
+  "hållet",
+  "gumsbacken",
+  "nyköping",
+  "påljungshage",
+  "svärta",
+  "tystberga",
+  "sillekrog",
+  "lästringe",
+  "vagnhärad",
+  "lillsjön",
+  "järna",
+  "saltskog",
+  "södertälje"
+];
+
+const map = L.map("map").setView([58.90, 17.25], 9);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+  attribution: "Tiles &copy; Esri",
+  maxZoom: 16
+}).addTo(map);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
+  maxZoom: 16
+}).addTo(map);
+
+const cameraLayer = L.layerGroup().addTo(map);
+const weatherLayer = L.layerGroup().addTo(map);
+const homeLayer = L.layerGroup().addTo(map);
+
+function parsePointWKT(wkt) {
+  if (!wkt) return null;
+  const match = wkt.match(/POINT\s*\(\s*([0-9.-]+)\s+([0-9.-]+)\s*\)/i);
+  if (!match) return null;
+  return [parseFloat(match[2]), parseFloat(match[1])];
+}
+
+function showError(msg) {
+  const box = document.getElementById("errorBox");
+  if (!msg) { box.style.display = "none"; return; }
+  box.textContent = msg;
+  box.style.display = "block";
+}
+
+async function queryTrafikverket(queryXml) {
+  const xml = `<REQUEST><LOGIN authenticationkey="${API_KEY}" />${queryXml}</REQUEST>`;
+  const res = await fetch(ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "text/xml" },
+    body: xml
+  });
+  const data = await res.json();
+  const result = data.RESPONSE?.RESULT?.[0];
+  if (result?.ERROR) throw new Error(result.ERROR.MESSAGE);
+  return result || {};
+}
+
+async function fetchAll() {
+  showError(null);
+  document.getElementById("lastUpdated").textContent = "Hämtar realtidsdata från Trafikverket...";
+
+  const roadQuery = `
+    <QUERY objecttype="RoadCondition" schemaversion="1.2">
+      <FILTER>
+        <LIKE name="RoadNumber" value="/E ?4/" />
+        <WITHIN name="Geometry.WGS84" shape="box" value="${BBOX}" />
+      </FILTER>
+    </QUERY>`;
+
+  const weatherQuery = `
+    <QUERY objecttype="WeatherMeasurepoint" schemaversion="2.1">
+      <FILTER>
+        <WITHIN name="Geometry.WGS84" shape="box" value="${BBOX}" />
+      </FILTER>
+    </QUERY>`;
+
+  const cameraQuery = `
+    <QUERY objecttype="Camera" schemaversion="1">
+      <FILTER>
+        <WITHIN name="Geometry.WGS84" shape="box" value="${BBOX}" />
+        <EQ name="Active" value="true" />
+      </FILTER>
+    </QUERY>`;
+
+  const [roadRes, weatherRes, camRes] = await Promise.allSettled([
+    queryTrafikverket(roadQuery),
+    queryTrafikverket(weatherQuery),
+    queryTrafikverket(cameraQuery)
+  ]);
+
+  const errors = [];
+  const roads = roadRes.status === "fulfilled" ? (roadRes.value.RoadCondition || []) : [];
+  const weathers = weatherRes.status === "fulfilled" ? (weatherRes.value.WeatherMeasurepoint || []) : [];
+  const cameras = camRes.status === "fulfilled" ? (camRes.value.Camera || []) : [];
+
+  if (roadRes.status !== "fulfilled") errors.push("Väglag: " + roadRes.reason.message);
+  if (weatherRes.status !== "fulfilled") errors.push("Väderstationer: " + weatherRes.reason.message);
+  if (camRes.status !== "fulfilled") errors.push("Kameror: " + camRes.reason.message);
+
+  renderRoad(roads);
+  const validStations = renderWeather(weathers);
+  const allBounds = renderCameras(cameras);
+
+  // Lägg till väderstationernas koordinater i kartans zoom-ram
+  validStations.forEach(p => {
+    const c = parsePointWKT(p.Geometry?.WGS84);
+    if (c) allBounds.push(c);
+  });
+
+  if (allBounds.length) {
+    map.fitBounds(allBounds, { padding: [35, 35] });
+  }
+
+  updateMorningBanner(roads, validStations);
+
+  if (errors.length) {
+    showError("Delvis fel: " + errors.join(" | "));
+  }
+
+  const nu = new Date().toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+  document.getElementById("lastUpdated").textContent = `Senast uppdaterad kl. ${nu}`;
+}
+
+function updateMorningBanner(roads, stations) {
+  const banner = document.getElementById("statusBanner");
+  const title = document.getElementById("statusTitle");
+  const details = document.getElementById("statusDetails");
+
+  const warnings = [];
+  let level = "ok"; // ok, warn, danger
+
+  roads.forEach(r => {
+    const code = r.ConditionCode || 1;
+    if (code >= 3) {
+      level = "danger";
+      warnings.push(`${r.ConditionText} (${r.LocationText || "E4"})`);
+    } else if (code === 2 && level !== "danger") {
+      level = "warn";
+      warnings.push(`${r.ConditionText} (${r.LocationText || "E4"})`);
+    }
+  });
+
+  let minSurfTemp = null;
+  let minVis = null;
+  let iceOrSnowStations = [];
+
+  stations.forEach(p => {
+    const obs = p.Observation;
+    if (!obs) return;
+    const surf = obs.Surface?.Temperature?.Value;
+    const vis = obs.Air?.VisibleDistance?.Value;
+
+    if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) {
+      minSurfTemp = surf;
+    }
+    if (vis !== undefined && (minVis === null || vis < minVis)) {
+      minVis = vis;
+    }
+    if (obs.Surface?.Ice || obs.Surface?.Snow) {
+      iceOrSnowStations.push(p.Name);
+    }
+  });
+
+  if (iceOrSnowStations.length) {
+    level = "danger";
+    warnings.push(`Is/snö på vägbanan vid ${iceOrSnowStations.join(", ")}`);
+  } else if (minSurfTemp !== null && minSurfTemp <= 0.5 && level === "ok") {
+    level = "warn";
+    warnings.push(`Kall vägyta (${minSurfTemp} °C) – risk för halka`);
+  }
+
+  if (minVis !== null && minVis < 500) {
+    level = "danger";
+    warnings.push(`Mycket dålig sikt (${minVis} m)`);
+  } else if (minVis !== null && minVis < 1500 && level === "ok") {
+    level = "warn";
+    warnings.push(`Nedsatt sikt (${minVis} m)`);
+  }
+
+  banner.className = "status-banner status-" + level;
+
+  if (level === "danger") {
+    title.textContent = "Varning: Besvärligt väglag / halkrisk på E4";
+    details.textContent = warnings.join(" • ");
+  } else if (level === "warn") {
+    title.textContent = "Observera: Risk för halka eller nedsatt sikt";
+    details.textContent = warnings.join(" • ");
+  } else {
+    title.textContent = "Grönt ljus: Normalt väglag och god sikt längs E4";
+    const tempTxt = minSurfTemp !== null ? `Lägsta vägytetemperatur: ${minSurfTemp} °C.` : "";
+    details.textContent = `Inga halkvarningar rapporterade mellan Nyköping och Södertälje. ${tempTxt}`;
+  }
+}
+
+function renderRoad(items) {
+  const el = document.getElementById("roadList");
+  if (!items.length) { el.innerHTML = '<span class="meta">Inga väglagsrapporter på E4 just nu.</span>'; return; }
+  el.innerHTML = items.map(r => {
+    const code = r.ConditionCode || 1;
+    const badgeClass = code >= 3 ? "badge-danger" : (code === 2 ? "badge-warn" : "badge-ok");
+    return `
+      <div class="item">
+        <span class="badge ${badgeClass}">${r.ConditionText || "Okänt väglag"}</span>
+        <div><strong>${r.LocationText || "E4"}</strong></div>
+        ${r.Warning?.length ? `<div style="color:#fbbf24;font-size:0.9rem;">Varning: ${r.Warning.join(", ")}</div>` : ""}
+        <div class="meta">Uppdaterad: ${formatTime(r.ModifiedTime)}</div>
+      </div>`;
+  }).join("");
+}
+
+function getRouteIndex(name) {
+  const lower = (name || "").toLowerCase();
+  const idx = ROUTE_ORDER.findIndex(stop => lower.includes(stop));
+  return idx === -1 ? 999 : idx;
+}
+
+function renderWeather(points) {
+  const el = document.getElementById("weatherList");
+  weatherLayer.clearLayers();
+
+  const valid = points
+    .filter(p => p.Observation)
+    .filter(p => {
+      const lower = (p.Name || "").toLowerCase();
+      return !EXCLUDED_STATIONS.some(ex => lower.includes(ex));
+    })
+    .sort((a, b) => getRouteIndex(a.Name) - getRouteIndex(b.Name));
+
+  if (!valid.length) {
+    el.innerHTML = '<span class="meta">Inga mätstationer hittades.</span>';
+    return [];
+  }
+
+  el.innerHTML = valid.map(p => {
+    const obs = p.Observation;
+    const air = obs.Air?.Temperature?.Value ?? "–";
+    const surf = obs.Surface?.Temperature?.Value ?? "–";
+    const vis = obs.Air?.VisibleDistance?.Value;
+    const precip = obs.Weather?.Precipitation || "Ingen nederbörd";
+    const flags = [];
+    if (obs.Surface?.Ice) flags.push("Is på vägbanan");
+    if (obs.Surface?.Snow) flags.push("Snö på vägbanan");
+    if (obs.Surface?.Water) flags.push("Vatten på vägbanan");
+
+    // Rita ut väderstationen på kartan med vägytetemperatur
+    const coords = parsePointWKT(p.Geometry?.WGS84);
+    if (coords) {
+      const isWarm = typeof surf === "number" && surf > 0;
+      const pinIcon = L.divIcon({
+        className: "",
+        html: `<div class="temp-pin ${isWarm ? "warm" : ""}">${p.Name}: ${surf}°</div>`,
+        iconSize: [110, 24],
+        iconAnchor: [55, -6]
+      });
+      const popupHtml = `
+        <strong>Väderstation: ${p.Name}</strong><br>
+        Luft: <b>${air} °C</b> | Vägyta: <b>${surf} °C</b><br>
+        Nederbörd: ${precip}<br>
+        ${flags.length ? `<b>${flags.join(", ")}</b><br>` : ""}
+        <small>Mättid: ${formatTime(obs.Sample)}</small>
+      `;
+      L.marker(coords, { icon: pinIcon }).bindPopup(popupHtml).addTo(weatherLayer);
+    }
+
+    let visHtml = "";
+    if (vis !== undefined) {
+      const visColor = vis < 500 ? "color:#ef4444;font-weight:bold;" : (vis < 1500 ? "color:#f59e0b;" : "");
+      visHtml = `<div style="${visColor}">Sikt: ${vis} m</div>`;
+    }
+
+    return `
+      <div class="item">
+        <div><strong>${p.Name}</strong></div>
+        <div>Luft: <strong>${air} °C</strong> | Vägyta: <strong>${surf} °C</strong></div>
+        ${visHtml}
+        <div>Nederbörd: ${precip} ${flags.length ? `(${flags.join(", ")})` : ""}</div>
+        <div class="meta">Mättid: ${formatTime(obs.Sample)}</div>
+      </div>`;
+  }).join("");
+
+  return valid;
+}
+
+function renderCameras(cams) {
+  const el = document.getElementById("cameraGrid");
+  cameraLayer.clearLayers();
+  homeLayer.clearLayers();
+
+  // Grön hemmapunkt för Tystberga vid E4
+  const tystbergaCoords = [58.856, 17.245];
+  L.circleMarker(tystbergaCoords, {
+    radius: 8,
+    fillColor: "#22c55e",
+    color: "#ffffff",
+    weight: 2,
+    opacity: 1,
+    fillOpacity: 0.95
+  }).bindPopup("<strong>Tystberga (E4)</strong><br><small>Hemposition – söderut mot Nyköping, norrut mot Södertälje</small>").addTo(homeLayer);
+
+  const filtered = cams
+    .filter(c => {
+      const lower = (c.Name || "").toLowerCase();
+      if (EXCLUDED_CAMERAS.some(ex => lower.includes(ex))) return false;
+
+      const coords = parsePointWKT(c.Geometry?.WGS84);
+      // Släpp igenom ALLA kameror söder om Tystberga/Svärta (latitud < 58.80) för full Nyköpings-koll
+      if (coords && coords[0] < 58.80) return true;
+
+      return ALLOWED_NORTH_CAMERAS.some(allow => lower.includes(allow));
+    })
+    .sort((a, b) => getRouteIndex(a.Name) - getRouteIndex(b.Name));
+
+  const bounds = [tystbergaCoords];
+
+  if (!filtered.length) {
+    el.innerHTML = '<span class="meta">Inga aktiva kameror hittades.</span>';
+    return bounds;
+  }
+
+  el.innerHTML = filtered.map(c => {
+    const coords = parsePointWKT(c.Geometry?.WGS84);
+    if (coords) {
+      bounds.push(coords);
+      const popupHtml = `
+        <strong>${c.Name}</strong><br>
+        <small>${c.Description || ""}</small>
+        <img src="${c.PhotoUrl}" alt="${c.Name}">
+        <small>Bild tagen: ${formatTime(c.PhotoTime)}</small>
+      `;
+      L.marker(coords).bindPopup(popupHtml).addTo(cameraLayer);
+    }
+
+    return `
+      <div class="cam-card">
+        <img src="${c.PhotoUrl}" alt="${c.Name}" loading="lazy">
+        <div class="cam-info">
+          <strong>${c.Name}</strong>
+          <div class="meta">${c.Description || ""}</div>
+          <div class="meta">Bild tagen: ${formatTime(c.PhotoTime)}</div>
+        </div>
+      </div>`;
+  }).join("");
+
+  return bounds;
+}
+
+function formatTime(iso) {
+  if (!iso) return "–";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+}
+
+fetchAll();
+</script>
+</body>
+</html>
