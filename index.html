@@ -276,8 +276,12 @@ const API_KEY = "1ef9a5749111400c9f3a28ecc316ca32";
 // Mätvärden äldre än så här räknas inte i bedömningen (stationerna rapporterar ca var 10:e min)
 const MAX_AGE_MIN = 30;
 
-// Vatten på vägbanan räknas som blixthalka först vid denna yttemperatur.
-// E4 saltas – saltlake fryser inte vid några få minusgrader. Prototypvärde, utvärderas.
+// Grip (Vaisala DSC211, 0–0.82): beräknat väggrepp. Under gränsen = halt.
+// 0.6 används ofta i litteraturen som gräns för besvärliga förhållanden. Prototypvärde.
+const GRIP_LIMIT = 0.6;
+
+// RESERV för stationer som rapporterar vatten men saknar Grip:
+// vatten räknas som blixthalka först vid denna yttemperatur (E4 saltas). Prototypvärde.
 const WATER_FREEZE_LIMIT = -4;
 
 // Sikt under så här många meter ger röd varning
@@ -495,9 +499,12 @@ function updateMorningBanner(roads, stations, errors) {
   });
 
   // --- Vägväderstationer: blixthalka och sikt ---
-  // Blixthalka = fukt som fryser på kall vägbana (SMHI): underkylt regn, eller vatten på yta ≤ WATER_FREEZE_LIMIT.
+  // Blixthalka = fukt som fryser på kall vägbana (SMHI).
+  // Stationer med Grip: lågt grepp utan snö på vägen = is/vattenhinna (snöhalka räknas som vanlig halka).
+  // Stationer utan Grip: reservregel vatten på yta ≤ WATER_FREEZE_LIMIT. Alla: underkylt regn.
   let minSurfTemp = null;
   const waterOnCold = [];
+  const lowGrip = [];
   const freezingRain = [];
   const poorVis = [];
 
@@ -507,13 +514,19 @@ function updateMorningBanner(roads, stations, errors) {
     const surf = obs.Surface?.Temperature?.Value;
     const vis = obs.Air?.VisibleDistance?.Value;
 
-    if (surf !== undefined && surf <= WATER_FREEZE_LIMIT && obs.Surface?.Water) waterOnCold.push(`${p.Name} ${surf} °C`);
+    const grip = obs.Surface?.Grip?.Value;
+    if (grip !== undefined) {
+      if (grip < GRIP_LIMIT && !obs.Surface?.Snow) lowGrip.push(`${p.Name} grip ${grip}`);
+    } else if (surf !== undefined && surf <= WATER_FREEZE_LIMIT && obs.Surface?.Water) {
+      waterOnCold.push(`${p.Name} ${surf} °C`);
+    }
     if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation)) freezingRain.push(p.Name);
     if (vis !== undefined && vis < VIS_LIMIT) poorVis.push(`${p.Name} ${vis} m`);
     if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) minSurfTemp = surf;
   });
 
   if (freezingRain.length) raise("danger", `Blixthalka – underkylt regn vid ${freezingRain.join(", ")}`);
+  if (lowGrip.length)      raise("danger", `Blixthalka – lågt väggrepp (under ${GRIP_LIMIT}) utan snö: ${lowGrip.join(", ")}`);
   if (waterOnCold.length)  raise("danger", `Blixthalka – vatten på vägbana vid ${WATER_FREEZE_LIMIT} °C eller kallare: ${waterOnCold.join(", ")}`);
   if (poorVis.length)      raise("danger", `Dålig sikt (under ${VIS_LIMIT} m): ${poorVis.join(", ")}`);
 
@@ -576,6 +589,9 @@ function renderWeather(points) {
     const vis = obs.Air?.VisibleDistance?.Value;
     const precip = precipText(obs.Weather?.Precipitation);
     const dew = obs.Air?.Dewpoint?.Value;
+    const grip = obs.Surface?.Grip?.Value;
+    const gripHtml = grip === undefined ? "" :
+      `Grip: <b style="${grip < GRIP_LIMIT ? "color:#ef4444;" : ""}">${grip}</b> (max 0.82)`;
     const flags = [];
     if (obs.Surface?.Ice) flags.push("Is på vägbanan");
     if (obs.Surface?.Snow) flags.push("Snö på vägbanan");
@@ -596,6 +612,7 @@ function renderWeather(points) {
         <strong>Väderstation: ${p.Name}</strong><br>
         Luft: <b>${air} °C</b> | Vägyta: <b>${surf} °C</b><br>
         ${dew !== undefined ? `Daggpunkt: ${dew} °C<br>` : ""}
+        ${gripHtml ? `${gripHtml}<br>` : ""}
         Nederbörd: ${precip}<br>
         ${flags.length ? `<b>${flags.join(", ")}</b><br>` : ""}
         <small>Mättid: ${formatTime(obs.Sample)}${fresh ? "" : " – gammal, räknas inte"}</small>
@@ -614,6 +631,7 @@ function renderWeather(points) {
         <div><strong>${p.Name}</strong> <span class="meta">· ${lookup(p.Name, "stations").route}</span></div>
         <div>Luft: <strong>${air} °C</strong> | Vägyta: <strong>${surf} °C</strong></div>
         ${dew !== undefined ? `<div>Daggpunkt: ${dew} °C</div>` : ""}
+        ${gripHtml ? `<div>${gripHtml}</div>` : ""}
         ${visHtml}
         <div>Nederbörd: ${precip} ${flags.length ? `(${flags.join(", ")})` : ""}</div>
         <div class="meta">Mättid: ${formatTime(obs.Sample)}</div>
