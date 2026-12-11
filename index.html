@@ -2,7 +2,10 @@
 <html lang="sv">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#11161d">
 <title>Morgonkoll E4: Nyköping – Tystberga – Södertälje</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -18,12 +21,13 @@
     --warn: #f59e0b;
     --danger: #ef4444;
   }
+  * { box-sizing: border-box; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     background: var(--bg);
     color: var(--text);
     margin: 0;
-    padding: 20px;
+    padding: 16px;
     line-height: 1.45;
   }
   .container { max-width: 1100px; margin: 0 auto; }
@@ -34,27 +38,29 @@
     align-items: center;
     gap: 12px;
     border-bottom: 1px solid var(--border);
-    padding-bottom: 16px;
+    padding-bottom: 14px;
     margin-bottom: 16px;
   }
-  h1 { margin: 0; font-size: 1.4rem; }
-  .subtitle { color: var(--muted); font-size: 0.9rem; }
+  h1 { margin: 0; font-size: 1.35rem; }
+  .subtitle { color: var(--muted); font-size: 0.88rem; margin-top: 2px; }
   button {
     background: var(--accent);
     color: #fff;
     border: none;
-    padding: 9px 16px;
+    padding: 10px 18px;
     border-radius: 6px;
+    font-size: 0.95rem;
     font-weight: 600;
     cursor: pointer;
+    touch-action: manipulation;
   }
   button:hover { opacity: 0.9; }
 
   /* Morgonbanner */
   .status-banner {
-    padding: 14px 18px;
+    padding: 14px 16px;
     border-radius: 8px;
-    margin-bottom: 20px;
+    margin-bottom: 18px;
     border: 1px solid var(--border);
     background: var(--card);
     display: flex;
@@ -92,19 +98,19 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-    gap: 16px;
-    margin-bottom: 24px;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 14px;
+    margin-bottom: 22px;
   }
   .card {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 8px;
-    padding: 16px;
+    padding: 14px 16px;
   }
   .card h2 {
-    margin: 0 0 12px 0;
-    font-size: 1.05rem;
+    margin: 0 0 10px 0;
+    font-size: 1.02rem;
     border-bottom: 1px solid var(--border);
     padding-bottom: 8px;
   }
@@ -127,7 +133,7 @@
   .meta { color: var(--muted); font-size: 0.82rem; }
 
   #map {
-    height: 410px;
+    height: 390px;
     width: 100%;
     border-radius: 8px;
     border: 1px solid var(--border);
@@ -137,10 +143,10 @@
   .map-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 16px;
+    gap: 12px 18px;
     font-size: 0.82rem;
     color: var(--muted);
-    margin-bottom: 24px;
+    margin-bottom: 22px;
   }
   .legend-dot {
     display: inline-block;
@@ -151,28 +157,33 @@
     vertical-align: middle;
   }
   .temp-pin {
-    background: #1e293b;
+    background: rgba(30, 41, 59, 0.92);
     color: #f8fafc;
-    border: 2px solid #38bdf8;
-    border-radius: 6px;
-    padding: 2px 6px;
-    font-size: 11px;
+    border: 1.5px solid #38bdf8;
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-size: 10px;
     font-weight: 700;
     white-space: nowrap;
-    box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+    box-shadow: 0 2px 5px rgba(0,0,0,0.65);
     text-align: center;
   }
   .temp-pin.warm {
     border-color: #22c55e;
   }
+  .temp-pin.stale {
+    opacity: 0.45;
+    border-style: dashed;
+  }
 
   .leaflet-popup-content {
     color: #11161d;
     margin: 10px;
+    max-width: 230px;
   }
   .leaflet-popup-content img {
-    width: 220px;
-    height: 130px;
+    width: 100%;
+    height: 125px;
     object-fit: cover;
     border-radius: 4px;
     display: block;
@@ -191,7 +202,7 @@
   }
   .cam-card img {
     width: 100%;
-    height: 180px;
+    height: 185px;
     object-fit: cover;
     display: block;
     background: #000;
@@ -205,6 +216,15 @@
     border-radius: 8px;
     margin-bottom: 16px;
     display: none;
+  }
+
+  /* Mobilanpassning */
+  @media (max-width: 600px) {
+    body { padding: 12px; }
+    h1 { font-size: 1.2rem; }
+    header button { width: 100%; padding: 11px; }
+    #map { height: 310px; }
+    .cam-card img { height: 200px; }
   }
 </style>
 </head>
@@ -237,7 +257,7 @@
     </div>
   </div>
 
-  <h2 style="font-size:1.1rem; margin-bottom:10px;">Karta: Kameror, väderstationer & Tystberga längs E4</h2>
+  <h2 style="font-size:1.05rem; margin-bottom:10px;">Karta: Kameror, väderstationer & Tystberga längs E4</h2>
   <div id="map"></div>
   <div class="map-legend">
     <span><span class="legend-dot" style="background:#22c55e;"></span>Tystberga (hemposition)</span>
@@ -245,13 +265,16 @@
     <span><span class="legend-dot" style="background:#38bdf8;"></span>Vägväderstationer (vägyta °C)</span>
   </div>
 
-  <h2 style="font-size:1.1rem; margin-bottom:12px;">Vägkameror längs E4 (söderifrån → norrut)</h2>
+  <h2 style="font-size:1.05rem; margin-bottom:12px;">Vägkameror längs E4 (söderifrån → norrut)</h2>
   <div class="cam-grid" id="cameraGrid"></div>
 </div>
 
 <script>
 const ENDPOINT = "https://api.trafikinfo.trafikverket.se/v2/data.json";
 const API_KEY = "1ef9a5749111400c9f3a28ecc316ca32";
+
+// Mätvärden äldre än så här räknas inte i bedömningen (stationerna rapporterar ca var 10:e min)
+const MAX_AGE_MIN = 30;
 
 // Sökruta som täcker E4 från Jönåker/Nyköping via Tystberga upp till Södertälje
 const BBOX = "16.70 58.65, 17.66 59.205";
@@ -337,6 +360,13 @@ function parsePointWKT(wkt) {
   return [parseFloat(match[2]), parseFloat(match[1])];
 }
 
+// Sant om tidsstämpeln finns och är högst MAX_AGE_MIN minuter gammal
+function isFresh(iso) {
+  if (!iso) return false;
+  const ageMs = Date.now() - new Date(iso).getTime();
+  return ageMs <= MAX_AGE_MIN * 60 * 1000;
+}
+
 function showError(msg) {
   const box = document.getElementById("errorBox");
   if (!msg) { box.style.display = "none"; return; }
@@ -410,7 +440,7 @@ async function fetchAll() {
   });
 
   if (allBounds.length) {
-    map.fitBounds(allBounds, { padding: [35, 35] });
+    map.fitBounds(allBounds, { padding: [30, 30] });
   }
 
   updateMorningBanner(roads, validStations, errors);
@@ -428,16 +458,17 @@ function updateMorningBanner(roads, stations, errors) {
   const title = document.getElementById("statusTitle");
   const details = document.getElementById("statusDetails");
 
-  // Utan stationsdata vet vi ingenting – visa aldrig grönt då
+  // Utan aktuell stationsdata vet vi ingenting – visa aldrig grönt då.
+  // (stations innehåller bara mätningar yngre än MAX_AGE_MIN, se renderWeather)
   if (stations.length === 0) {
     banner.className = "status-banner status-unknown";
-    title.textContent = "Okänt läge – ingen mätdata från vägväderstationerna";
-    details.textContent = "Bedöm inte väglaget utifrån sidan just nu. Prova att uppdatera.";
+    title.textContent = "Okänt läge – ingen aktuell mätdata från vägväderstationerna";
+    details.textContent = `Inga mätningar från de senaste ${MAX_AGE_MIN} minuterna. Bedöm inte väglaget utifrån sidan just nu.`;
     return;
   }
 
   const warnings = [];
-  let level = "ok"; // ok, warn, danger
+  let level = "ok"; // ok, warn, danger, unknown
 
   roads.forEach(r => {
     const code = r.ConditionCode || 1;
@@ -557,23 +588,24 @@ function renderWeather(points) {
     if (obs.Surface?.Ice) flags.push("Is på vägbanan");
     if (obs.Surface?.Snow) flags.push("Snö på vägbanan");
     if (obs.Surface?.Water) flags.push("Vatten på vägbanan");
+    const fresh = isFresh(obs.Sample);
 
-    // Rita ut väderstationen på kartan med vägytetemperatur
+    // Rita ut väderstationen på kartan med vägytetemperatur (gamla mätningar tonas ned)
     const coords = parsePointWKT(p.Geometry?.WGS84);
     if (coords) {
       const isWarm = typeof surf === "number" && surf > 0;
       const pinIcon = L.divIcon({
         className: "",
-        html: `<div class="temp-pin ${isWarm ? "warm" : ""}">${p.Name}: ${surf}°</div>`,
-        iconSize: [110, 24],
-        iconAnchor: [55, -6]
+        html: `<div class="temp-pin ${isWarm ? "warm" : ""} ${fresh ? "" : "stale"}">${p.Name}: ${surf}°</div>`,
+        iconSize: [96, 22],
+        iconAnchor: [48, -5]
       });
       const popupHtml = `
         <strong>Väderstation: ${p.Name}</strong><br>
         Luft: <b>${air} °C</b> | Vägyta: <b>${surf} °C</b><br>
         Nederbörd: ${precip}<br>
         ${flags.length ? `<b>${flags.join(", ")}</b><br>` : ""}
-        <small>Mättid: ${formatTime(obs.Sample)}</small>
+        <small>Mättid: ${formatTime(obs.Sample)}${fresh ? "" : " – gammal, räknas inte"}</small>
       `;
       L.marker(coords, { icon: pinIcon }).bindPopup(popupHtml).addTo(weatherLayer);
     }
@@ -591,10 +623,12 @@ function renderWeather(points) {
         ${visHtml}
         <div>Nederbörd: ${precip} ${flags.length ? `(${flags.join(", ")})` : ""}</div>
         <div class="meta">Mättid: ${formatTime(obs.Sample)}</div>
+        ${fresh ? "" : `<div style="color:#f59e0b;font-size:0.85rem;">Gammal mätning (över ${MAX_AGE_MIN} min) – räknas inte i bedömningen</div>`}
       </div>`;
   }).join("");
 
-  return valid;
+  // Alla stationer visas i listan, men bara färska skickas vidare till bannern
+  return valid.filter(p => isFresh(p.Observation.Sample));
 }
 
 function renderCameras(cams) {
@@ -619,7 +653,7 @@ function renderCameras(cams) {
       if (EXCLUDED_CAMERAS.some(ex => lower.includes(ex))) return false;
 
       const coords = parsePointWKT(c.Geometry?.WGS84);
-      // Släpp igenom ALLA kameror söder om Tystberga/Svärta (latitud < 58.80) för full Nyköpings-koll
+      // Släpp igenom ALLA kameror söder om latitud 58.80 för full Nyköpings-koll
       if (coords && coords[0] < 58.80) return true;
 
       return ALLOWED_NORTH_CAMERAS.some(allow => lower.includes(allow));
