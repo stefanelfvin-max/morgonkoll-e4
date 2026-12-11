@@ -276,6 +276,28 @@ const API_KEY = "1ef9a5749111400c9f3a28ecc316ca32";
 // Mätvärden äldre än så här räknas inte i bedömningen (stationerna rapporterar ca var 10:e min)
 const MAX_AGE_MIN = 30;
 
+// Frostrisk när vägytan är högst så här många grader över daggpunkten (säkerhetsmarginal)
+const FROST_MARGIN = 0.5;
+
+// Trafikverkets nederbördskoder → svenska. Okänd kod visas som den är.
+const PRECIP_SV = {
+  no: "Ingen nederbörd",
+  rain: "Regn",
+  drizzle: "Duggregn",
+  freezingRain: "Underkylt regn",
+  freezingDrizzle: "Underkylt duggregn",
+  sleet: "Snöblandat regn",
+  snow: "Snö",
+  hail: "Hagel"
+};
+// Underkylt regn fryser direkt på vägbanan – alltid röd varning
+const FREEZING_PRECIP = ["freezingRain", "freezingDrizzle"];
+
+function precipText(code) {
+  if (!code) return "Ingen nederbörd";
+  return PRECIP_SV[code] || code;
+}
+
 // Sökruta som täcker E4 från Jönåker/Nyköping via Tystberga upp till Södertälje
 const BBOX = "16.70 58.65, 17.66 59.205";
 
@@ -488,12 +510,25 @@ function updateMorningBanner(roads, stations, errors) {
   let minSurfTemp = null;
   let minVis = null;
   let iceOrSnowStations = [];
+  let waterOnColdStations = [];   // vatten på yta ≤ 0 °C → is
+  let freezingRainStations = [];  // underkylt regn/dugg
+  let frostStations = [];         // vägyta ≤ 0 °C och nära/under daggpunkten
 
   stations.forEach(p => {
     const obs = p.Observation;
     if (!obs) return;
     const surf = obs.Surface?.Temperature?.Value;
     const vis = obs.Air?.VisibleDistance?.Value;
+    const dew = obs.Air?.Dewpoint?.Value;
+
+    if (surf !== undefined && surf <= 0) {
+      if (obs.Surface?.Water) waterOnColdStations.push(p.Name);
+      // Luftens fukt fryser på vägytan när ytan är kallare än daggpunkten
+      if (dew !== undefined && surf - dew <= FROST_MARGIN) frostStations.push(p.Name);
+    }
+    if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation)) {
+      freezingRainStations.push(p.Name);
+    }
 
     if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) {
       minSurfTemp = surf;
@@ -506,10 +541,24 @@ function updateMorningBanner(roads, stations, errors) {
     }
   });
 
-  // Is/snö uppmätt är allvarligare än bara kall yta – därför else if här
+  // Konkreta halkorsaker – var och en är en egen varning
   if (iceOrSnowStations.length) {
     raise("danger", `Is/snö på vägbanan vid ${iceOrSnowStations.join(", ")}`);
-  } else if (minSurfTemp !== null && minSurfTemp <= 0.5) {
+  }
+  if (waterOnColdStations.length) {
+    raise("danger", `Vatten på minusgradig vägbana – isbildning vid ${waterOnColdStations.join(", ")}`);
+  }
+  if (freezingRainStations.length) {
+    raise("danger", `Underkylt regn vid ${freezingRainStations.join(", ")}`);
+  }
+  if (frostStations.length) {
+    raise("warn", `Risk för frosthalka (vägyta under daggpunkten) vid ${frostStations.join(", ")}`);
+  }
+
+  // Allmän kyla – bara om ingen konkret orsak redan hittats, annars blir det dubbelt
+  const specificFound = iceOrSnowStations.length || waterOnColdStations.length ||
+                        freezingRainStations.length || frostStations.length;
+  if (!specificFound && minSurfTemp !== null && minSurfTemp <= 0.5) {
     raise("warn", `Kall vägyta (${minSurfTemp} °C) – risk för halka`);
   }
 
@@ -584,7 +633,8 @@ function renderWeather(points) {
     const air = obs.Air?.Temperature?.Value ?? "–";
     const surf = obs.Surface?.Temperature?.Value ?? "–";
     const vis = obs.Air?.VisibleDistance?.Value;
-    const precip = obs.Weather?.Precipitation || "Ingen nederbörd";
+    const precip = precipText(obs.Weather?.Precipitation);
+    const dew = obs.Air?.Dewpoint?.Value;
     const flags = [];
     if (obs.Surface?.Ice) flags.push("Is på vägbanan");
     if (obs.Surface?.Snow) flags.push("Snö på vägbanan");
@@ -604,6 +654,7 @@ function renderWeather(points) {
       const popupHtml = `
         <strong>Väderstation: ${p.Name}</strong><br>
         Luft: <b>${air} °C</b> | Vägyta: <b>${surf} °C</b><br>
+        ${dew !== undefined ? `Daggpunkt: ${dew} °C<br>` : ""}
         Nederbörd: ${precip}<br>
         ${flags.length ? `<b>${flags.join(", ")}</b><br>` : ""}
         <small>Mättid: ${formatTime(obs.Sample)}${fresh ? "" : " – gammal, räknas inte"}</small>
@@ -621,6 +672,7 @@ function renderWeather(points) {
       <div class="item">
         <div><strong>${p.Name}</strong></div>
         <div>Luft: <strong>${air} °C</strong> | Vägyta: <strong>${surf} °C</strong></div>
+        ${dew !== undefined ? `<div>Daggpunkt: ${dew} °C</div>` : ""}
         ${visHtml}
         <div>Nederbörd: ${precip} ${flags.length ? `(${flags.join(", ")})` : ""}</div>
         <div class="meta">Mättid: ${formatTime(obs.Sample)}</div>
