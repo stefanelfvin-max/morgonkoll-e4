@@ -58,6 +58,18 @@
     touch-action: manipulation;
   }
   button:hover { opacity: 0.9; }
+  .header-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-secondary {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 9px 16px;
+    border-radius: 6px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-decoration: none;
+    text-align: center;
+  }
 
   /* Morgonbanner */
   .status-banner {
@@ -273,7 +285,8 @@
   @media (max-width: 600px) {
     body { padding: 12px; }
     h1 { font-size: 1.2rem; }
-    header button { width: 100%; padding: 11px; }
+    .header-buttons { width: 100%; }
+    .header-buttons > * { flex: 1; padding: 11px; }
     #map { height: 310px; }
     .cam-card { flex-basis: 72vw; }
     .cam-card img { height: 150px; }
@@ -287,7 +300,10 @@
       <h1 id="pageTitle">Morgonkoll E4: Nyköping – Tystberga – Södertälje</h1>
       <div class="subtitle" id="lastUpdated">Hämtar data...</div>
     </div>
-    <button onclick="refresh()">Uppdatera nu</button>
+    <div class="header-buttons">
+      <a class="btn-secondary" id="homeRouteBtn" target="_blank" rel="noopener">Vägen hem</a>
+      <button onclick="refresh()">Uppdatera nu</button>
+    </div>
   </header>
 
   <div class="error" id="errorBox"></div>
@@ -375,6 +391,10 @@ const ROUTES = [
     cameras:  ["brohagen", "lillsjön", "järna", "pershagen"]
   }
 ];
+
+// Knappen "Vägen hem" öppnar Google Maps med vägbeskrivning från där du är just nu
+// till hempunkten, med aktuell trafik (Google ser köer även på kommunala gator).
+const HOME_ROUTE_LABEL = "Vägen hem";
 
 // Hämta ny data automatiskt: när appen öppnas igen (om äldre än så här) och med jämna
 // mellanrum medan sidan är öppen
@@ -1051,6 +1071,9 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeLightbo
 document.title = PAGE_TITLE;
 document.getElementById("pageTitle").textContent = PAGE_TITLE;
 document.getElementById("homeLegend").textContent = HOME_NAME;
+const homeBtn = document.getElementById("homeRouteBtn");
+homeBtn.textContent = HOME_ROUTE_LABEL;
+homeBtn.href = `https://www.google.com/maps/dir/?api=1&destination=${HOME[0]},${HOME[1]}&travelmode=driving`;
 document.querySelectorAll(".road-label").forEach(h => {
   h.textContent = h.dataset.text.replace("{road}", ROAD.label);
 });
