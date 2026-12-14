@@ -503,6 +503,7 @@ const cameraLayer = L.layerGroup().addTo(map);
 const weatherLayer = L.layerGroup().addTo(map);
 const homeLayer = L.layerGroup().addTo(map);
 const eventLayer = L.layerGroup().addTo(map);
+let mapFitted = false;
 
 // Text från Trafikverket skrivs in i sidan – gör den ofarlig först
 function esc(text) {
@@ -608,8 +609,11 @@ async function fetchAll() {
     if (c) allBounds.push(c);
   });
 
-  if (allBounds.length) {
+  // Zooma kartan till sträckan bara första gången – senare uppdateringar
+  // ska inte flytta en vy som användaren själv har zoomat eller panorerat till
+  if (allBounds.length && !mapFitted) {
     map.fitBounds(allBounds, { padding: [30, 30] });
+    mapFitted = true;
   }
 
   updateMorningBanner(roads, validStations, activeEvents, errors);
