@@ -293,8 +293,8 @@
     <span><span class="legend-dot" style="background:#22c55e;"></span>Tystberga (hemposition)</span>
     <span><span class="legend-dot" style="background:#3b82f6;"></span>Vägkameror (klicka för bild)</span>
     <span><span class="legend-dot" style="background:#38bdf8;"></span>Vägväderstationer (vägyta °C)</span>
-    <span><span class="legend-dot" style="background:#ef4444;"></span>Olycka / hinder</span>
-    <span><span class="legend-dot" style="background:#f59e0b;"></span>Vägarbete / övrig händelse</span>
+    <span><span class="legend-dot" style="background:#ef4444;"></span>Olycka / allvarlig händelse</span>
+    <span><span class="legend-dot" style="background:#f59e0b;"></span>Hinder, vägarbete m.m.</span>
   </div>
 
   <h2 style="font-size:1.05rem; margin-bottom:12px;">Vägkameror längs E4 (söderifrån → norrut)</h2>
@@ -413,11 +413,23 @@ const ROAD_INFO_RUTS = ["moddsträngar", "moddig vägbana", "is med bart i hjuls
 // Sökrutan når även E4 väster om Nyköping (mot Norrköping). Händelser väster om denna
 // longitud ligger utanför sträckan och visas inte.
 const EVENT_WEST_LIMIT = 16.95;
-// Händelsetyper som alltid ger röd varning när de är aktiva
-const EVENT_DANGER_TYPES = ["olycka", "hinder"];
-// Övriga aktiva händelser ger gul varning från denna påverkansgrad
-// (Trafikverkets SeverityCode: 2 liten, 4 stor, 5 mycket stor påverkan)
+// Varningsnivå för aktiva händelser (Trafikverkets SeverityCode: 2 liten, 4 stor, 5 mycket stor påverkan):
+//   Olycka                → alltid röd
+//   Hinder (t.ex. föremål) → gul, röd från EVENT_DANGER_SEVERITY
+//   Övrigt (vägarbete m.m.) → gul från EVENT_WARN_SEVERITY, annars bara info i listan
+const EVENT_DANGER_TYPES = ["olycka"];
+const EVENT_WARN_TYPES = ["hinder"];
+const EVENT_DANGER_SEVERITY = 4;
 const EVENT_WARN_SEVERITY = 4;
+
+// Returnerar "danger", "warn" eller "ok" för en händelse
+function eventLevel(d) {
+  const type = (d.MessageType || "").toLowerCase();
+  const sev = d.SeverityCode || 0;
+  if (EVENT_DANGER_TYPES.includes(type)) return "danger";
+  if (EVENT_WARN_TYPES.includes(type)) return sev >= EVENT_DANGER_SEVERITY ? "danger" : "warn";
+  return sev >= EVENT_WARN_SEVERITY ? "warn" : "ok";
+}
 
 // Trafikverkets orsaker (Cause) som betyder blixthalka
 const CAUSE_FLASH = ["underkylt regn"];
@@ -658,10 +670,8 @@ function updateMorningBanner(roads, stations, events, errors) {
   events.forEach(d => {
     const range = lonRange(d.Geometry?.Point?.WGS84 || d.Geometry?.WGS84);
     const routes = range ? routesForLon(range[0], range[1]) : [];
-    const type = (d.MessageType || "").toLowerCase();
-    const text = `${d.MessageCode || d.MessageType} – ${eventPlace(d)}`;
-    if (EVENT_DANGER_TYPES.includes(type)) raise("danger", text, routes);
-    else if ((d.SeverityCode || 0) >= EVENT_WARN_SEVERITY) raise("warn", `${text} (${d.SeverityText})`, routes);
+    const lv = eventLevel(d);
+    if (lv !== "ok") raise(lv, `${d.MessageCode || d.MessageType} – ${eventPlace(d)} (${d.SeverityText || "okänd påverkan"})`, routes);
   });
 
   // Inga varningar MEN något anrop misslyckades → kan inte bekräfta grönt
@@ -904,7 +914,7 @@ function renderEvents(situations, fetchedOk) {
     : "tills vidare";
 
   active.forEach(({ d, coords }) => {
-    const danger = EVENT_DANGER_TYPES.includes((d.MessageType || "").toLowerCase());
+    const danger = eventLevel(d) === "danger";
     const pin = L.divIcon({
       className: "",
       html: `<div class="event-pin" style="background:${danger ? "#ef4444" : "#f59e0b"};">!</div>`,
@@ -936,8 +946,7 @@ function renderEvents(situations, fetchedOk) {
   }
 
   el.innerHTML = active.map(({ d }) => {
-    const danger = EVENT_DANGER_TYPES.includes((d.MessageType || "").toLowerCase());
-    const badge = danger ? "badge-danger" : ((d.SeverityCode || 0) >= EVENT_WARN_SEVERITY ? "badge-warn" : "badge-ok");
+    const badge = { danger: "badge-danger", warn: "badge-warn", ok: "badge-ok" }[eventLevel(d)];
     return `
       <div class="item">
         <span class="badge ${badge}">${esc(d.MessageCode || d.MessageType)}</span>
