@@ -213,25 +213,52 @@
     display: block;
     margin-top: 6px;
   }
-  .cam-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 14px;
+  /* Kameror som horisontell bildremsa – svep i sidled */
+  .cam-strip {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 8px;
+    margin-bottom: 18px;
+    -webkit-overflow-scrolling: touch;
   }
   .cam-card {
+    flex: 0 0 240px;
+    scroll-snap-align: start;
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 8px;
     overflow: hidden;
+    cursor: zoom-in;
   }
   .cam-card img {
     width: 100%;
-    height: 185px;
+    height: 135px;
     object-fit: cover;
     display: block;
     background: #000;
   }
-  .cam-info { padding: 10px 12px; }
+  .cam-info { padding: 6px 10px 8px; font-size: 0.88rem; }
+  .cam-info .meta { font-size: 0.78rem; }
+  .section-title { font-size: 1.05rem; margin: 0 0 10px 0; }
+
+  /* Helskärmsvisning av kamerabild */
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.92);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+    padding: 12px;
+    cursor: zoom-out;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: 100%; max-height: 85vh; border-radius: 6px; }
+  .lightbox .caption { color: #e6edf3; margin-top: 8px; font-size: 0.9rem; text-align: center; }
   .error {
     background: rgba(239,68,68,0.15);
     border: 1px solid var(--danger);
@@ -248,7 +275,8 @@
     h1 { font-size: 1.2rem; }
     header button { width: 100%; padding: 11px; }
     #map { height: 310px; }
-    .cam-card img { height: 200px; }
+    .cam-card { flex-basis: 72vw; }
+    .cam-card img { height: 150px; }
   }
 </style>
 </head>
@@ -269,6 +297,9 @@
     <div class="status-details" id="statusDetails">Hämtar mätvärden från Trafikverket.</div>
     <div class="route-status" id="routeStatus"></div>
   </div>
+
+  <h2 class="section-title road-label" data-text="Vägkameror längs {road} – svep i sidled, tryck för större bild">Vägkameror</h2>
+  <div class="cam-strip" id="cameraGrid"></div>
 
   <div class="grid">
     <div class="card">
@@ -296,9 +327,11 @@
     <span><span class="legend-dot" style="background:#ef4444;"></span>Olycka / allvarlig händelse</span>
     <span><span class="legend-dot" style="background:#f59e0b;"></span>Hinder, vägarbete m.m.</span>
   </div>
+</div>
 
-  <h2 class="road-label" data-text="Vägkameror längs {road} (i körordning)" style="font-size:1.05rem; margin-bottom:12px;">Vägkameror längs E4 (i körordning)</h2>
-  <div class="cam-grid" id="cameraGrid"></div>
+<div class="lightbox" id="lightbox" onclick="closeLightbox()">
+  <img id="lightboxImg" alt="">
+  <div class="caption" id="lightboxCaption"></div>
 </div>
 
 <script>
@@ -872,12 +905,14 @@ function renderCameras(cams) {
       L.marker(coords).bindPopup(popupHtml).addTo(cameraLayer);
     }
 
+    const big = c.HasFullSizePhoto ? photo(c.PhotoUrl + "?type=fullsize") : photo(c.PhotoUrl);
+    const caption = `${c.Name} – bild tagen ${formatTime(c.PhotoTime)}`;
     return `
-      <div class="cam-card">
-        <img src="${photo(c.PhotoUrl)}" alt="${c.Name}" loading="lazy">
+      <div class="cam-card" data-big="${esc(big)}" data-caption="${esc(caption)}"
+           onclick="openLightbox(this.dataset.big, this.dataset.caption)">
+        <img src="${photo(c.PhotoUrl)}" alt="${esc(c.Name)}" loading="lazy">
         <div class="cam-info">
-          <strong>${c.Name}</strong>
-          <div class="meta">${c.Description || ""}</div>
+          <strong>${esc(c.Name)}</strong>
           <div class="meta">Bild tagen: ${formatTime(c.PhotoTime)}</div>
         </div>
       </div>`;
@@ -985,6 +1020,18 @@ function formatTime(iso) {
   const d = new Date(iso);
   return d.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
 }
+
+// Helskärmsvisning av kamerabild. Stängs med tryck var som helst eller Esc.
+function openLightbox(src, caption) {
+  document.getElementById("lightboxImg").src = src;
+  document.getElementById("lightboxCaption").textContent = caption;
+  document.getElementById("lightbox").classList.add("open");
+}
+function closeLightbox() {
+  document.getElementById("lightbox").classList.remove("open");
+  document.getElementById("lightboxImg").src = "";
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeLightbox(); });
 
 // Sätt rubriker från inställningarna
 document.title = PAGE_TITLE;
