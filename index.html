@@ -866,7 +866,8 @@ function renderEvents(situations, fetchedOk) {
         <span class="badge ${badge}">${esc(d.MessageCode || d.MessageType)}</span>
         <div><strong>${esc(eventPlace(d))}</strong></div>
         ${d.Message ? `<div>${esc(d.Message.trim())}</div>` : ""}
-        <div class="meta">${esc(d.SeverityText || "")} · ${esc(d.AffectedDirection || "")} · pågår till ${esc(fmtEnd(d.EndTime))}</div>
+        <div class="meta">${esc([d.SeverityText, d.AffectedDirection,
+          d.EndTime ? `pågår till ${fmtEnd(d.EndTime)}` : "pågår tills vidare"].filter(Boolean).join(" · "))}</div>
       </div>`;
   }).join("") + inactiveTxt;
 
