@@ -1,0 +1,55 @@
+# Samlar in mätvärden från vägväderstationerna var tionde minut
+# och sparar dem i grenen "data" (så att huvudgrenen och sidan inte påverkas).
+
+name: Samla väderdata
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # var tionde minut (GitHub kan försena körningar)
+  workflow_dispatch:          # gör att du kan starta den för hand under Actions
+
+permissions:
+  contents: write             # behövs för att spara data i repot
+
+concurrency:
+  group: collect-weather      # två körningar får aldrig skriva samtidigt
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hämta koden
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Lägg skriptet åt sidan
+        run: cp tools/collect_weather.py "$RUNNER_TEMP/"
+
+      - name: Byt till grenen data (skapas första gången)
+        run: |
+          if git ls-remote --exit-code --heads origin data; then
+            git fetch origin data
+            git checkout -B data origin/data
+          else
+            git checkout --orphan data
+            git rm -rf --quiet .
+          fi
+
+      - name: Hämta mätvärden
+        env:
+          TRAFIKVERKET_KEY: ${{ secrets.TRAFIKVERKET_KEY }}
+        run: python3 "$RUNNER_TEMP/collect_weather.py" .
+
+      - name: Spara
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "Inget nytt att spara"
+          else
+            git commit -m "Väderdata $(date -u +%Y-%m-%dT%H:%MZ)"
+            git push origin data
+          fi
