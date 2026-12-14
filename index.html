@@ -327,6 +327,7 @@
     <span><span class="legend-dot" style="background:#ef4444;"></span>Olycka / allvarlig händelse</span>
     <span><span class="legend-dot" style="background:#f59e0b;"></span>Hinder, vägarbete m.m.</span>
   </div>
+  <div class="meta" id="versionInfo" style="text-align:center; margin:18px 0 6px;"></div>
 </div>
 
 <div class="lightbox" id="lightbox" onclick="closeLightbox()">
@@ -1032,6 +1033,14 @@ function closeLightbox() {
   document.getElementById("lightboxImg").src = "";
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeLightbox(); });
+
+// Version = när sidan senast publicerades (servern skickar datumet med sidan).
+// Visar den version som just den här enheten har, även om den ligger kvar i cache.
+(() => {
+  const d = new Date(document.lastModified);
+  document.getElementById("versionInfo").textContent = isNaN(d) ? "" :
+    "Version " + d.toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+})();
 
 // Sätt rubriker från inställningarna
 document.title = PAGE_TITLE;
