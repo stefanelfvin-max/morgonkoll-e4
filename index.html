@@ -427,12 +427,18 @@ const VIS_LIMIT = 500;
 // ska kalibreras mot Grip på Svärta/Lillsjön när insamlad data finns.
 const FROST_MARGIN = 0;
 
+// Sant bara för ett riktigt tal. Skyddar mot saknade fält och mot null
+// (null räknas annars som 0 i jämförelser och kan ge falsklarm).
+function num(x) {
+  return typeof x === "number" && Number.isFinite(x);
+}
+
 // Sant om stationen saknar Grip och vägytan är ≤ 0 °C och under daggpunkten
 function frostRisk(obs) {
-  if (obs?.Surface?.Grip?.Value !== undefined) return false;
+  if (num(obs?.Surface?.Grip?.Value)) return false;
   const surf = obs?.Surface?.Temperature?.Value;
   const dew = obs?.Air?.Dewpoint?.Value;
-  if (surf === undefined || dew === undefined) return false;
+  if (!num(surf) || !num(dew)) return false;
   return surf <= 0 && surf < dew - FROST_MARGIN;
 }
 
@@ -543,7 +549,8 @@ function parsePointWKT(wkt) {
 function isFresh(iso) {
   if (!iso) return false;
   const ageMs = Date.now() - new Date(iso).getTime();
-  return ageMs <= MAX_AGE_MIN * 60 * 1000;
+  // Tidsstämplar mer än 5 min fram i tiden är felaktiga och godkänns inte
+  return ageMs >= -5 * 60 * 1000 && ageMs <= MAX_AGE_MIN * 60 * 1000;
 }
 
 function showError(msg) {
@@ -560,7 +567,10 @@ async function queryTrafikverket(queryXml) {
     headers: { "Content-Type": "text/xml" },
     body: xml
   });
-  const data = await res.json();
+  if (!res.ok) throw new Error(`Trafikverket svarade med fel ${res.status}`);
+  let data;
+  try { data = await res.json(); }
+  catch { throw new Error("Oläsbart svar från Trafikverket"); }
   const result = data.RESPONSE?.RESULT?.[0];
   if (result?.ERROR) throw new Error(result.ERROR.MESSAGE);
   return result || {};
@@ -659,7 +669,7 @@ function updateMorningBanner(roads, stations, events, errors) {
   if (stations.length === 0) {
     banner.className = "status-banner status-unknown";
     title.textContent = "Okänt läge – ingen aktuell mätdata från vägväderstationerna";
-    details.textContent = `Inga mätningar från de senaste ${MAX_AGE_MIN} minuterna. Bedöm inte väglaget utifrån sidan just nu.`;
+    details.textContent = `Inga användbara mätningar från de senaste ${MAX_AGE_MIN} minuterna. Bedöm inte väglaget utifrån sidan just nu.`;
     return;
   }
 
@@ -732,17 +742,17 @@ function updateMorningBanner(roads, stations, events, errors) {
 
     if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation))
       raise("danger", `Blixthalka – underkylt regn vid ${p.Name}`, routes);
-    if (grip !== undefined) {
+    if (num(grip)) {
       if (grip < GRIP_LIMIT && !obs.Surface?.Snow)
         raise("danger", `Blixthalka – lågt väggrepp utan snö: ${p.Name} grip ${grip} (gräns ${GRIP_LIMIT})`, routes);
-    } else if (surf !== undefined && surf <= WATER_FREEZE_LIMIT && obs.Surface?.Water) {
+    } else if (num(surf) && surf <= WATER_FREEZE_LIMIT && obs.Surface?.Water) {
       raise("danger", `Blixthalka – vatten på vägbana vid ${p.Name} ${surf} °C`, routes);
     }
-    if (vis !== undefined && vis < VIS_LIMIT)
+    if (num(vis) && vis < VIS_LIMIT)
       raise("danger", `Dålig sikt vid ${p.Name}: ${vis} m`, routes);
     if (frostRisk(obs))
       raise("warn", `Risk för rimfrost vid ${p.Name} (vägyta ${surf} °C, daggpunkt ${obs.Air.Dewpoint.Value} °C)`, routes);
-    if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) minSurfTemp = surf;
+    if (num(surf) && (minSurfTemp === null || surf < minSurfTemp)) minSurfTemp = surf;
   });
 
   // --- Händelser: olyckor, hinder och vägarbeten med stor påverkan ---
@@ -799,15 +809,21 @@ function renderRoad(items) {
     const badgeClass = code >= 3 ? "badge-danger" : (code === 2 ? "badge-warn" : "badge-ok");
     return `
       <div class="item">
-        <span class="badge ${badgeClass}">${r.ConditionText || "Okänt väglag"}</span>
-        <div><strong>${r.LocationText || ROAD.label}</strong></div>
-        ${r.Warning?.length ? `<div style="color:#fbbf24;font-size:0.9rem;">Varning: ${r.Warning.join(", ")}</div>` : ""}
-        ${r.ConditionInfo?.length ? `<div>Vägbana: ${r.ConditionInfo.join(", ")}</div>` : ""}
-        ${r.Cause?.length ? `<div>Orsak: ${r.Cause.join(", ")}</div>` : ""}
-        ${r.Measurement?.length ? `<div class="meta">Åtgärd: ${r.Measurement.join(" · ")}</div>` : ""}
+        <span class="badge ${badgeClass}">${esc(r.ConditionText || "Okänt väglag")}</span>
+        <div><strong>${esc(r.LocationText || ROAD.label)}</strong></div>
+        ${r.Warning?.length ? `<div style="color:#fbbf24;font-size:0.9rem;">Varning: ${esc(r.Warning.join(", "))}</div>` : ""}
+        ${r.ConditionInfo?.length ? `<div>Vägbana: ${esc(r.ConditionInfo.join(", "))}</div>` : ""}
+        ${r.Cause?.length ? `<div>Orsak: ${esc(r.Cause.join(", "))}</div>` : ""}
+        ${r.Measurement?.length ? `<div class="meta">Åtgärd: ${esc(r.Measurement.join(" · "))}</div>` : ""}
         <div class="meta">Uppdaterad: ${formatTime(r.ModifiedTime)}</div>
       </div>`;
   }).join("");
+}
+
+// En station kan bara bekräfta grönt om mätningen är färsk OCH vägytetemperaturen
+// faktiskt finns. En färsk tidsstämpel utan mätvärden (sensorbortfall) räknas inte.
+function isUsable(p) {
+  return isFresh(p.Observation?.Sample) && num(p.Observation?.Surface?.Temperature?.Value);
 }
 
 function renderWeather(points) {
@@ -826,13 +842,15 @@ function renderWeather(points) {
 
   el.innerHTML = valid.map(p => {
     const obs = p.Observation;
-    const air = obs.Air?.Temperature?.Value ?? "–";
-    const surf = obs.Surface?.Temperature?.Value ?? "–";
+    const air = num(obs.Air?.Temperature?.Value) ? obs.Air.Temperature.Value : "–";
+    const surf = num(obs.Surface?.Temperature?.Value) ? obs.Surface.Temperature.Value : "–";
     const vis = obs.Air?.VisibleDistance?.Value;
-    const precip = precipText(obs.Weather?.Precipitation);
+    const precip = esc(precipText(obs.Weather?.Precipitation));
     const dew = obs.Air?.Dewpoint?.Value;
     const grip = obs.Surface?.Grip?.Value;
-    const gripHtml = grip === undefined ? "" :
+    const name = esc(p.Name);
+    const usable = isUsable(p);
+    const gripHtml = !num(grip) ? "" :
       `Grip: <b style="${grip < GRIP_LIMIT ? "color:#ef4444;" : ""}">${grip}</b> (max 0.82)`;
     const flags = [];
     if (obs.Surface?.Ice) flags.push("Is på vägbanan");
@@ -846,44 +864,45 @@ function renderWeather(points) {
       const isWarm = typeof surf === "number" && surf > 0;
       const pinIcon = L.divIcon({
         className: "",
-        html: `<div class="temp-pin ${isWarm ? "warm" : ""} ${fresh ? "" : "stale"}">${p.Name}: ${surf}°</div>`,
+        html: `<div class="temp-pin ${isWarm ? "warm" : ""} ${usable ? "" : "stale"}">${name}: ${surf}°</div>`,
         iconSize: [96, 22],
         iconAnchor: [48, -5]
       });
       const popupHtml = `
-        <strong>Väderstation: ${p.Name}</strong><br>
+        <strong>Väderstation: ${name}</strong><br>
         Luft: <b>${air} °C</b> | Vägyta: <b>${surf} °C</b><br>
-        ${dew !== undefined ? `Daggpunkt: ${dew} °C<br>` : ""}
+        ${num(dew) ? `Daggpunkt: ${dew} °C<br>` : ""}
         ${gripHtml ? `${gripHtml}<br>` : ""}
         Nederbörd: ${precip}<br>
         ${flags.length ? `<b>${flags.join(", ")}</b><br>` : ""}
-        <small>Mättid: ${formatTime(obs.Sample)}${fresh ? "" : " – gammal, räknas inte"}</small>
+        <small>Mättid: ${formatTime(obs.Sample)}${usable ? "" : " – räknas inte"}</small>
       `;
       L.marker(coords, { icon: pinIcon }).bindPopup(popupHtml).addTo(weatherLayer);
     }
 
     let visHtml = "";
-    if (vis !== undefined) {
+    if (num(vis)) {
       const visColor = vis < 500 ? "color:#ef4444;font-weight:bold;" : (vis < 1500 ? "color:#f59e0b;" : "");
       visHtml = `<div style="${visColor}">Sikt: ${vis} m</div>`;
     }
 
     return `
       <div class="item">
-        <div><strong>${p.Name}</strong> <span class="meta">· ${lookup(p.Name, "stations").route}</span></div>
+        <div><strong>${name}</strong> <span class="meta">· ${esc(lookup(p.Name, "stations").route)}</span></div>
         <div>Luft: <strong>${air} °C</strong> | Vägyta: <strong>${surf} °C</strong></div>
-        ${dew !== undefined ? `<div>Daggpunkt: ${dew} °C</div>` : ""}
+        ${num(dew) ? `<div>Daggpunkt: ${dew} °C</div>` : ""}
         ${gripHtml ? `<div>${gripHtml}</div>` : ""}
         ${frostRisk(obs) ? `<div style="color:#f59e0b;">Risk för rimfrost (vägyta under daggpunkt)</div>` : ""}
         ${visHtml}
         <div>Nederbörd: ${precip} ${flags.length ? `(${flags.join(", ")})` : ""}</div>
         <div class="meta">Mättid: ${formatTime(obs.Sample)}</div>
-        ${fresh ? "" : `<div style="color:#f59e0b;font-size:0.85rem;">Gammal mätning (över ${MAX_AGE_MIN} min) – räknas inte i bedömningen</div>`}
+        ${!fresh ? `<div style="color:#f59e0b;font-size:0.85rem;">Gammal mätning (över ${MAX_AGE_MIN} min) – räknas inte i bedömningen</div>`
+          : !usable ? `<div style="color:#f59e0b;font-size:0.85rem;">Vägytetemperatur saknas (sensorfel?) – räknas inte i bedömningen</div>` : ""}
       </div>`;
   }).join("");
 
-  // Alla stationer visas i listan, men bara färska skickas vidare till bannern
-  return valid.filter(p => isFresh(p.Observation.Sample));
+  // Alla stationer visas i listan, men bara användbara skickas vidare till bannern
+  return valid.filter(isUsable);
 }
 
 function renderCameras(cams) {
@@ -923,9 +942,9 @@ function renderCameras(cams) {
     if (coords) {
       bounds.push(coords);
       const popupHtml = `
-        <strong>${c.Name}</strong><br>
-        <small>${c.Description || ""}</small>
-        <img src="${photo(c.PhotoUrl)}" alt="${c.Name}">
+        <strong>${esc(c.Name)}</strong><br>
+        <small>${esc(c.Description || "")}</small>
+        <img src="${esc(photo(c.PhotoUrl))}" alt="${esc(c.Name)}">
         <small>Bild tagen: ${formatTime(c.PhotoTime)}</small>
       `;
       L.marker(coords).bindPopup(popupHtml).addTo(cameraLayer);
@@ -936,7 +955,7 @@ function renderCameras(cams) {
     return `
       <div class="cam-card" data-big="${esc(big)}" data-caption="${esc(caption)}"
            onclick="openLightbox(this.dataset.big, this.dataset.caption)">
-        <img src="${photo(c.PhotoUrl)}" alt="${esc(c.Name)}" loading="lazy">
+        <img src="${esc(photo(c.PhotoUrl))}" alt="${esc(c.Name)}" loading="lazy">
         <div class="cam-info">
           <strong>${esc(c.Name)}</strong>
           <div class="meta">Bild tagen: ${formatTime(c.PhotoTime)}</div>
@@ -990,7 +1009,7 @@ function renderEvents(situations, fetchedOk) {
   // kvar, därför listas de hopfällt i stället för att döljas.
   const inactive = all.filter(e => !isActiveEvent(e.d, now));
 
-  const fmtEnd = iso => iso
+  const fmtEnd = iso => iso && !isNaN(new Date(iso).getTime())
     ? new Date(iso).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
     : "tills vidare";
 
@@ -1044,6 +1063,7 @@ function renderEvents(situations, fetchedOk) {
 function formatTime(iso) {
   if (!iso) return "–";
   const d = new Date(iso);
+  if (isNaN(d.getTime())) return "–";
   return d.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
 }
 
