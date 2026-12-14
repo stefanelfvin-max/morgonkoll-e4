@@ -309,6 +309,21 @@ const WATER_FREEZE_LIMIT = -4;
 // Sikt under så här många meter ger röd varning
 const VIS_LIMIT = 500;
 
+// Rimfrost: fukt fälls ut på vägbanan när vägytan är kallare än både 0 °C och luftens
+// daggpunkt. Används bara på stationer UTAN Grip (där fångar lågt grepp redan rimfrosten).
+// FROST_MARGIN = hur många grader under daggpunkten vägytan måste vara. Prototypvärde –
+// ska kalibreras mot Grip på Svärta/Lillsjön när insamlad data finns.
+const FROST_MARGIN = 0;
+
+// Sant om stationen saknar Grip och vägytan är ≤ 0 °C och under daggpunkten
+function frostRisk(obs) {
+  if (obs?.Surface?.Grip?.Value !== undefined) return false;
+  const surf = obs?.Surface?.Temperature?.Value;
+  const dew = obs?.Air?.Dewpoint?.Value;
+  if (surf === undefined || dew === undefined) return false;
+  return surf <= 0 && surf < dew - FROST_MARGIN;
+}
+
 // Trafikverkets nederbördskoder → svenska. Okänd kod visas som den är.
 const PRECIP_SV = {
   no: "Ingen nederbörd",
@@ -573,6 +588,7 @@ function updateMorningBanner(roads, stations, events, errors) {
   const lowGrip = [];
   const freezingRain = [];
   const poorVis = [];
+  const frost = [];
 
   stations.forEach(p => {
     const obs = p.Observation;
@@ -588,6 +604,7 @@ function updateMorningBanner(roads, stations, events, errors) {
     }
     if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation)) freezingRain.push(p.Name);
     if (vis !== undefined && vis < VIS_LIMIT) poorVis.push(`${p.Name} ${vis} m`);
+    if (frostRisk(obs)) frost.push(`${p.Name} (vägyta ${surf} °C, daggpunkt ${obs.Air.Dewpoint.Value} °C)`);
     if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) minSurfTemp = surf;
   });
 
@@ -595,6 +612,7 @@ function updateMorningBanner(roads, stations, events, errors) {
   if (lowGrip.length)      raise("danger", `Blixthalka – lågt väggrepp (under ${GRIP_LIMIT}) utan snö: ${lowGrip.join(", ")}`);
   if (waterOnCold.length)  raise("danger", `Blixthalka – vatten på vägbana vid ${WATER_FREEZE_LIMIT} °C eller kallare: ${waterOnCold.join(", ")}`);
   if (poorVis.length)      raise("danger", `Dålig sikt (under ${VIS_LIMIT} m): ${poorVis.join(", ")}`);
+  if (frost.length)        raise("warn", `Risk för rimfrost – vägyta under daggpunkt: ${frost.join(", ")}`);
 
   // --- Händelser: olyckor, hinder och vägarbeten med stor påverkan ---
   events.forEach(d => {
@@ -709,6 +727,7 @@ function renderWeather(points) {
         <div>Luft: <strong>${air} °C</strong> | Vägyta: <strong>${surf} °C</strong></div>
         ${dew !== undefined ? `<div>Daggpunkt: ${dew} °C</div>` : ""}
         ${gripHtml ? `<div>${gripHtml}</div>` : ""}
+        ${frostRisk(obs) ? `<div style="color:#f59e0b;">Risk för rimfrost (vägyta under daggpunkt)</div>` : ""}
         ${visHtml}
         <div>Nederbörd: ${precip} ${flags.length ? `(${flags.join(", ")})` : ""}</div>
         <div class="meta">Mättid: ${formatTime(obs.Sample)}</div>
