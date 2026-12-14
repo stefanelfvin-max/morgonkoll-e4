@@ -667,6 +667,9 @@ function updateMorningBanner(roads, stations, events, errors) {
   // Inga varningar MEN något anrop misslyckades → kan inte bekräfta grönt
   if (level === "ok" && errors.length) level = "unknown";
   if (errors.length) ROUTES.forEach(r => { if (routeLevel[r.name] === "ok") routeLevel[r.name] = "unknown"; });
+  // Grönt totalt kräver att varje sträcka är bekräftat grön
+  const routeUnknown = ROUTES.some(r => routeLevel[r.name] === "unknown");
+  if (level === "ok" && routeUnknown) level = "unknown";
 
   banner.className = "status-banner status-" + level;
 
@@ -688,7 +691,9 @@ function updateMorningBanner(roads, stations, events, errors) {
     details.textContent = warnings.join(" • ");
   } else if (level === "unknown") {
     title.textContent = "Inga varningar hittade – men datan är ofullständig";
-    details.textContent = "Någon del kunde inte hämtas (se felrutan). Grönt kan inte bekräftas.";
+    details.textContent = errors.length
+      ? "Någon del kunde inte hämtas (se felrutan). Grönt kan inte bekräftas."
+      : `Någon sträcka saknar aktuell mätning (senaste ${MAX_AGE_MIN} min). Grönt kan inte bekräftas där.`;
   } else {
     title.textContent = "Inga varningar längs E4";
     const tempTxt = minSurfTemp !== null ? ` Lägsta vägytetemperatur: ${minSurfTemp} °C.` : "";
