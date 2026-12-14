@@ -94,6 +94,15 @@
     font-size: 1.05rem;
     font-weight: 700;
   }
+  .route-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin-top: 6px;
+    font-size: 0.88rem;
+  }
+  .route-status:empty { display: none; }
+  .route-status span { white-space: nowrap; }
   .status-details {
     font-size: 0.9rem;
     opacity: 0.92;
@@ -258,6 +267,7 @@
   <div class="status-banner" id="statusBanner">
     <div class="status-title" id="statusTitle">Analyserar vägförhållanden...</div>
     <div class="status-details" id="statusDetails">Hämtar mätvärden från Trafikverket.</div>
+    <div class="route-status" id="routeStatus"></div>
   </div>
 
   <div class="grid">
@@ -348,19 +358,35 @@ const BBOX = "16.70 58.65, 17.66 59.205";
 
 // VITLISTA: bara det som står här visas. Namnen måste stämma exakt (gemener).
 // Ordningen i listan = körordning söderifrån. Lägg till en sträcka = lägg till ett objekt.
+// lon = sträckans utsträckning öst–väst. Väglag och händelser hamnar på den sträcka
+// deras position ligger inom. Gränsen mellan sträckorna är hempunkten (Tystberga).
+const HOME = [58.856, 17.245];
 const ROUTES = [
   {
     name: "Tystberga–Nyköping",
+    lon: [16.95, HOME[1]],
     stations: ["svärta"],
     cameras:  ["svärta"]
   },
   {
     name: "Tystberga–Södertälje",
+    lon: [HOME[1], 17.70],
     stations: ["brohagen", "lillsjön", "järna", "södertälje"],
     cameras:  ["brohagen", "lillsjön", "järna", "pershagen"]
   }
-  // { name: "Runtuna–Nyköping", stations: [...], cameras: [...] }  ← när vägen är känd
+  // { name: "Runtuna–Nyköping", lon: [...], stations: [...], cameras: [...] }  ← när vägen är känd
 ];
+
+// Vilka sträckor berörs av något som sträcker sig mellan longituderna minLon och maxLon?
+function routesForLon(minLon, maxLon = minLon) {
+  return ROUTES.filter(r => maxLon >= r.lon[0] && minLon <= r.lon[1]).map(r => r.name);
+}
+
+// Min- och maxlongitud ur en WKT-geometri (POINT, LINESTRING m.fl.)
+function lonRange(wkt) {
+  const lons = (wkt || "").match(/-?\d+\.\d+ -?\d+\.\d+/g)?.map(p => parseFloat(p)) || [];
+  return lons.length ? [Math.min(...lons), Math.max(...lons)] : null;
+}
 
 // Hitta position (för sortering) och sträcka för ett namn. kind = "stations" eller "cameras".
 function lookup(name, kind) {
@@ -534,6 +560,8 @@ function updateMorningBanner(roads, stations, events, errors) {
   const banner = document.getElementById("statusBanner");
   const title = document.getElementById("statusTitle");
   const details = document.getElementById("statusDetails");
+  const routeEl = document.getElementById("routeStatus");
+  routeEl.innerHTML = "";
 
   // Utan aktuell stationsdata vet vi ingenting – visa aldrig grönt då.
   // (stations innehåller bara mätningar yngre än MAX_AGE_MIN, se renderWeather)
@@ -547,12 +575,28 @@ function updateMorningBanner(roads, stations, events, errors) {
   const warnings = [];
   let level = "ok"; // ok, warn, danger, unknown
 
+  // Nivå per sträcka. Sträckor utan aktuell station börjar som okänd.
+  const RANK = { ok: 0, unknown: 1, warn: 2, danger: 3 };
+  const routeLevel = {};
+  const routeCount = {};
+  ROUTES.forEach(r => {
+    const hasStation = stations.some(p => lookup(p.Name, "stations")?.route === r.name);
+    routeLevel[r.name] = hasStation ? "ok" : "unknown";
+    routeCount[r.name] = 0;
+  });
+
   // Varje varning sparas ALLTID. Nivån höjs bara om den nya är allvarligare –
   // den sänks aldrig. Då kan ingen varning tränga undan en annan.
-  const RANK = { ok: 0, warn: 1, danger: 2 };
-  function raise(newLevel, text) {
+  // routes = vilka sträckor varningen gäller (tom lista = okänt, räknas för alla).
+  function raise(newLevel, text, routes) {
     warnings.push(text);
     if (RANK[newLevel] > RANK[level]) level = newLevel;
+    const hit = routes && routes.length ? routes : ROUTES.map(r => r.name);
+    hit.forEach(name => {
+      if (!(name in routeLevel)) return;
+      routeCount[name]++;
+      if (RANK[newLevel] > RANK[routeLevel[name]]) routeLevel[name] = newLevel;
+    });
   }
 
   // --- Trafikverkets väglag ---
@@ -562,70 +606,79 @@ function updateMorningBanner(roads, stations, events, errors) {
   roads.forEach(r => {
     const code = r.ConditionCode || 1;
     const where = r.LocationText || "E4";
+    const range = lonRange(r.Geometry?.WGS84);
+    const routes = range ? routesForLon(range[0], range[1]) : [];
     const texts = (r.Warning || []).map(w => w.toLowerCase());
     const has = list => texts.some(t => list.some(k => t.includes(k)));
     const causes = (r.Cause || []).map(c => c.trim().toLowerCase());
-    const infos  = (r.ConditionInfo || []).map(c => c.trim().toLowerCase());
 
-    if (code >= 3) raise("danger", `${r.ConditionText} (${where})`);   // Mycket besvärligt / Is- och snövägbana
-    if (has(ROAD_WARN_DANGER)) raise("danger", `Hal vägbana (${where})`);
-    if (has(ROAD_WARN_VIS))    raise("warn", `Nedsatt sikt – ${r.Warning.join(", ")} (${where})`);
+    if (code >= 3) raise("danger", `${r.ConditionText} (${where})`, routes);   // Mycket besvärligt / Is- och snövägbana
+    if (has(ROAD_WARN_DANGER)) raise("danger", `Hal vägbana (${where})`, routes);
+    if (has(ROAD_WARN_VIS))    raise("warn", `Nedsatt sikt – ${r.Warning.join(", ")} (${where})`, routes);
     if (CAUSE_FLASH.some(c => causes.includes(c)))
-      raise("danger", `Blixthalka – Trafikverket: underkylt regn (${where})`);
+      raise("danger", `Blixthalka – Trafikverket: underkylt regn (${where})`, routes);
     if (CAUSE_REFREEZE.every(c => causes.includes(c)))
-      raise("danger", `Blixthalka – smältvatten och fallande temperatur (${where})`);
+      raise("danger", `Blixthalka – smältvatten och fallande temperatur (${where})`, routes);
     const ruts = (r.ConditionInfo || []).filter(c => ROAD_INFO_RUTS.includes(c.trim().toLowerCase()));
-    if (ruts.length) raise("warn", `Spårigt – ${ruts.join(", ")} (${where})`);
+    if (ruts.length) raise("warn", `Spårigt – ${ruts.join(", ")} (${where})`, routes);
     if (code === 2) minorRisk.push(where);
   });
 
-  // --- Vägväderstationer: blixthalka och sikt ---
+  // --- Vägväderstationer: blixthalka, sikt och rimfrost ---
   // Blixthalka = fukt som fryser på kall vägbana (SMHI).
   // Stationer med Grip: lågt grepp utan snö på vägen = is/vattenhinna (snöhalka räknas som vanlig halka).
-  // Stationer utan Grip: reservregel vatten på yta ≤ WATER_FREEZE_LIMIT. Alla: underkylt regn.
+  // Stationer utan Grip: reservregel vatten på yta ≤ WATER_FREEZE_LIMIT, samt rimfrostregeln.
+  // Alla: underkylt regn och sikt.
   let minSurfTemp = null;
-  const waterOnCold = [];
-  const lowGrip = [];
-  const freezingRain = [];
-  const poorVis = [];
-  const frost = [];
 
   stations.forEach(p => {
     const obs = p.Observation;
     if (!obs) return;
+    const routes = [lookup(p.Name, "stations")?.route].filter(Boolean);
     const surf = obs.Surface?.Temperature?.Value;
     const vis = obs.Air?.VisibleDistance?.Value;
-
     const grip = obs.Surface?.Grip?.Value;
+
+    if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation))
+      raise("danger", `Blixthalka – underkylt regn vid ${p.Name}`, routes);
     if (grip !== undefined) {
-      if (grip < GRIP_LIMIT && !obs.Surface?.Snow) lowGrip.push(`${p.Name} grip ${grip}`);
+      if (grip < GRIP_LIMIT && !obs.Surface?.Snow)
+        raise("danger", `Blixthalka – lågt väggrepp utan snö: ${p.Name} grip ${grip} (gräns ${GRIP_LIMIT})`, routes);
     } else if (surf !== undefined && surf <= WATER_FREEZE_LIMIT && obs.Surface?.Water) {
-      waterOnCold.push(`${p.Name} ${surf} °C`);
+      raise("danger", `Blixthalka – vatten på vägbana vid ${p.Name} ${surf} °C`, routes);
     }
-    if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation)) freezingRain.push(p.Name);
-    if (vis !== undefined && vis < VIS_LIMIT) poorVis.push(`${p.Name} ${vis} m`);
-    if (frostRisk(obs)) frost.push(`${p.Name} (vägyta ${surf} °C, daggpunkt ${obs.Air.Dewpoint.Value} °C)`);
+    if (vis !== undefined && vis < VIS_LIMIT)
+      raise("danger", `Dålig sikt vid ${p.Name}: ${vis} m`, routes);
+    if (frostRisk(obs))
+      raise("warn", `Risk för rimfrost vid ${p.Name} (vägyta ${surf} °C, daggpunkt ${obs.Air.Dewpoint.Value} °C)`, routes);
     if (surf !== undefined && (minSurfTemp === null || surf < minSurfTemp)) minSurfTemp = surf;
   });
 
-  if (freezingRain.length) raise("danger", `Blixthalka – underkylt regn vid ${freezingRain.join(", ")}`);
-  if (lowGrip.length)      raise("danger", `Blixthalka – lågt väggrepp (under ${GRIP_LIMIT}) utan snö: ${lowGrip.join(", ")}`);
-  if (waterOnCold.length)  raise("danger", `Blixthalka – vatten på vägbana vid ${WATER_FREEZE_LIMIT} °C eller kallare: ${waterOnCold.join(", ")}`);
-  if (poorVis.length)      raise("danger", `Dålig sikt (under ${VIS_LIMIT} m): ${poorVis.join(", ")}`);
-  if (frost.length)        raise("warn", `Risk för rimfrost – vägyta under daggpunkt: ${frost.join(", ")}`);
-
   // --- Händelser: olyckor, hinder och vägarbeten med stor påverkan ---
   events.forEach(d => {
+    const range = lonRange(d.Geometry?.Point?.WGS84 || d.Geometry?.WGS84);
+    const routes = range ? routesForLon(range[0], range[1]) : [];
     const type = (d.MessageType || "").toLowerCase();
     const text = `${d.MessageCode || d.MessageType} – ${eventPlace(d)}`;
-    if (EVENT_DANGER_TYPES.includes(type)) raise("danger", text);
-    else if ((d.SeverityCode || 0) >= EVENT_WARN_SEVERITY) raise("warn", `${text} (${d.SeverityText})`);
+    if (EVENT_DANGER_TYPES.includes(type)) raise("danger", text, routes);
+    else if ((d.SeverityCode || 0) >= EVENT_WARN_SEVERITY) raise("warn", `${text} (${d.SeverityText})`, routes);
   });
 
   // Inga varningar MEN något anrop misslyckades → kan inte bekräfta grönt
   if (level === "ok" && errors.length) level = "unknown";
+  if (errors.length) ROUTES.forEach(r => { if (routeLevel[r.name] === "ok") routeLevel[r.name] = "unknown"; });
 
   banner.className = "status-banner status-" + level;
+
+  // En rad per sträcka
+  const LABEL = { ok: "Inga varningar", unknown: "Okänt läge", warn: "Observera", danger: "Varning" };
+  const DOT = { ok: "#22c55e", unknown: "#8b949e", warn: "#f59e0b", danger: "#ef4444" };
+  routeEl.innerHTML = ROUTES.map(r => {
+    const lv = routeLevel[r.name];
+    const n = routeCount[r.name];
+    return `<span><span class="legend-dot" style="background:${DOT[lv]};"></span>` +
+      `<strong>${esc(r.name)}:</strong> ${LABEL[lv]}${n && lv !== "ok" ? ` (${n})` : ""}</span>`;
+  }).join("");
 
   if (level === "danger") {
     title.textContent = "Varning längs E4";
@@ -745,7 +798,7 @@ function renderCameras(cams) {
   homeLayer.clearLayers();
 
   // Grön hemmapunkt för Tystberga vid E4
-  const tystbergaCoords = [58.856, 17.245];
+  const tystbergaCoords = HOME;
   L.circleMarker(tystbergaCoords, {
     radius: 8,
     fillColor: "#22c55e",
