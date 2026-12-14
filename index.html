@@ -256,10 +256,10 @@
 <div class="container">
   <header>
     <div>
-      <h1>Morgonkoll E4: Nyköping – Tystberga – Södertälje</h1>
+      <h1 id="pageTitle">Morgonkoll E4: Nyköping – Tystberga – Södertälje</h1>
       <div class="subtitle" id="lastUpdated">Hämtar data...</div>
     </div>
-    <button onclick="fetchAll()">Uppdatera nu</button>
+    <button onclick="refresh()">Uppdatera nu</button>
   </header>
 
   <div class="error" id="errorBox"></div>
@@ -272,38 +272,85 @@
 
   <div class="grid">
     <div class="card">
-      <h2>Väglag på E4</h2>
+      <h2 class="road-label" data-text="Väglag på {road}">Väglag på E4</h2>
       <div id="roadList"><span class="meta">Laddar...</span></div>
     </div>
 
     <div class="card">
-      <h2>Vägväderstationer (Nyköping – Södertälje)</h2>
+      <h2>Vägväderstationer</h2>
       <div id="weatherList"><span class="meta">Laddar...</span></div>
     </div>
 
     <div class="card">
-      <h2>Händelser på E4 just nu</h2>
+      <h2 class="road-label" data-text="Händelser på {road} just nu">Händelser på E4 just nu</h2>
       <div id="eventList"><span class="meta">Laddar...</span></div>
     </div>
   </div>
 
-  <h2 style="font-size:1.05rem; margin-bottom:10px;">Karta: Kameror, väderstationer & Tystberga längs E4</h2>
+  <h2 class="road-label" data-text="Karta: kameror, väderstationer och händelser längs {road}" style="font-size:1.05rem; margin-bottom:10px;">Karta: kameror, väderstationer och händelser längs E4</h2>
   <div id="map"></div>
   <div class="map-legend">
-    <span><span class="legend-dot" style="background:#22c55e;"></span>Tystberga (hemposition)</span>
+    <span><span class="legend-dot" style="background:#22c55e;"></span><span id="homeLegend">Tystberga</span> (hemposition)</span>
     <span><span class="legend-dot" style="background:#3b82f6;"></span>Vägkameror (klicka för bild)</span>
     <span><span class="legend-dot" style="background:#38bdf8;"></span>Vägväderstationer (vägyta °C)</span>
     <span><span class="legend-dot" style="background:#ef4444;"></span>Olycka / allvarlig händelse</span>
     <span><span class="legend-dot" style="background:#f59e0b;"></span>Hinder, vägarbete m.m.</span>
   </div>
 
-  <h2 style="font-size:1.05rem; margin-bottom:12px;">Vägkameror längs E4 (söderifrån → norrut)</h2>
+  <h2 class="road-label" data-text="Vägkameror längs {road} (i körordning)" style="font-size:1.05rem; margin-bottom:12px;">Vägkameror längs E4 (i körordning)</h2>
   <div class="cam-grid" id="cameraGrid"></div>
 </div>
 
 <script>
-const ENDPOINT = "https://api.trafikinfo.trafikverket.se/v2/data.json";
+// =====================================================================
+//  INSTÄLLNINGAR – det enda du behöver ändra för att göra en egen version
+// =====================================================================
+
+// Egen nyckel: gratis på https://data.trafikverket.se (Trafikverkets öppna API)
 const API_KEY = "1ef9a5749111400c9f3a28ecc316ca32";
+
+// Sidans namn (visas i rubrik och flik)
+const PAGE_TITLE = "Morgonkoll E4: Nyköping – Tystberga – Södertälje";
+
+// Vägen som bevakas: namn som visas, mönster för väglag och vägnummer för händelser
+const ROAD = { label: "E4", pattern: "/E ?4/", number: 4 };
+
+// Hempunkt [latitud, longitud] och namn. Gränsen mellan sträckorna går här.
+const HOME = [58.856, 17.245];
+const HOME_NAME = "Tystberga";
+
+// Sökruta "västlon sydlat, östlon nordlat" som täcker hela vägen
+const BBOX = "16.70 58.65, 17.66 59.205";
+
+// VITLISTA: bara stationer och kameror som står här visas. Namnen måste stämma exakt
+// med Trafikverkets, i gemener. Ordningen = körordning söderifrån.
+// lon = sträckans utsträckning öst–väst. Väglag och händelser hamnar på den sträcka
+// deras position ligger inom; händelser utanför alla sträckor visas inte.
+const ROUTES = [
+  {
+    name: "Tystberga–Nyköping",
+    lon: [16.95, HOME[1]],
+    stations: ["svärta"],
+    cameras:  ["svärta"]
+  },
+  {
+    name: "Tystberga–Södertälje",
+    lon: [HOME[1], 17.70],
+    stations: ["brohagen", "lillsjön", "järna", "södertälje"],
+    cameras:  ["brohagen", "lillsjön", "järna", "pershagen"]
+  }
+];
+
+// Hämta ny data automatiskt: när appen öppnas igen (om äldre än så här) och med jämna
+// mellanrum medan sidan är öppen
+const REFRESH_MIN_AGE_SEC = 60;
+const REFRESH_INTERVAL_MIN = 5;
+
+// =====================================================================
+//  GRÄNSVÄRDEN – bedömningsregler
+// =====================================================================
+
+const ENDPOINT = "https://api.trafikinfo.trafikverket.se/v2/data.json";
 
 // Mätvärden äldre än så här räknas inte i bedömningen (stationerna rapporterar ca var 10:e min)
 const MAX_AGE_MIN = 30;
@@ -313,7 +360,7 @@ const MAX_AGE_MIN = 30;
 const GRIP_LIMIT = 0.6;
 
 // RESERV för stationer som rapporterar vatten men saknar Grip:
-// vatten räknas som blixthalka först vid denna yttemperatur (E4 saltas). Prototypvärde.
+// vatten räknas som blixthalka först vid denna yttemperatur (vägen saltas). Prototypvärde.
 const WATER_FREEZE_LIMIT = -4;
 
 // Sikt under så här många meter ger röd varning
@@ -353,30 +400,6 @@ function precipText(code) {
   return PRECIP_SV[code] || code;
 }
 
-// Sökruta som täcker E4 från Jönåker/Nyköping via Tystberga upp till Södertälje
-const BBOX = "16.70 58.65, 17.66 59.205";
-
-// VITLISTA: bara det som står här visas. Namnen måste stämma exakt (gemener).
-// Ordningen i listan = körordning söderifrån. Lägg till en sträcka = lägg till ett objekt.
-// lon = sträckans utsträckning öst–väst. Väglag och händelser hamnar på den sträcka
-// deras position ligger inom. Gränsen mellan sträckorna är hempunkten (Tystberga).
-const HOME = [58.856, 17.245];
-const ROUTES = [
-  {
-    name: "Tystberga–Nyköping",
-    lon: [16.95, HOME[1]],
-    stations: ["svärta"],
-    cameras:  ["svärta"]
-  },
-  {
-    name: "Tystberga–Södertälje",
-    lon: [HOME[1], 17.70],
-    stations: ["brohagen", "lillsjön", "järna", "södertälje"],
-    cameras:  ["brohagen", "lillsjön", "järna", "pershagen"]
-  }
-  // { name: "Runtuna–Nyköping", lon: [...], stations: [...], cameras: [...] }  ← när vägen är känd
-];
-
 // Vilka sträckor berörs av något som sträcker sig mellan longituderna minLon och maxLon?
 function routesForLon(minLon, maxLon = minLon) {
   return ROUTES.filter(r => maxLon >= r.lon[0] && minLon <= r.lon[1]).map(r => r.name);
@@ -410,9 +433,6 @@ const ROAD_WARN_VIS    = ["snörök", "snödrev"];    // påverkar sikten
 const ROAD_INFO_RUTS = ["moddsträngar", "moddig vägbana", "is med bart i hjulspår"];
 
 // --- Händelser (Trafikverkets objekttyp Situation) ---
-// Sökrutan når även E4 väster om Nyköping (mot Norrköping). Händelser väster om denna
-// longitud ligger utanför sträckan och visas inte.
-const EVENT_WEST_LIMIT = 16.95;
 // Varningsnivå för aktiva händelser (Trafikverkets SeverityCode: 2 liten, 4 stor, 5 mycket stor påverkan):
 //   Olycka                → alltid röd
 //   Hinder (t.ex. föremål) → gul, röd från EVENT_DANGER_SEVERITY
@@ -497,7 +517,7 @@ async function fetchAll() {
   const roadQuery = `
     <QUERY objecttype="RoadCondition" schemaversion="1.2">
       <FILTER>
-        <LIKE name="RoadNumber" value="/E ?4/" />
+        <LIKE name="RoadNumber" value="${ROAD.pattern}" />
         <WITHIN name="Geometry.WGS84" shape="box" value="${BBOX}" />
       </FILTER>
     </QUERY>`;
@@ -520,7 +540,7 @@ async function fetchAll() {
   const situationQuery = `
     <QUERY objecttype="Situation" namespace="road.trafficinfo" schemaversion="1.6">
       <FILTER>
-        <EQ name="Deviation.RoadNumberNumeric" value="4" />
+        <EQ name="Deviation.RoadNumberNumeric" value="${ROAD.number}" />
         <WITHIN name="Deviation.Geometry.Point.WGS84" shape="box" value="${BBOX}" />
       </FILTER>
     </QUERY>`;
@@ -617,7 +637,7 @@ function updateMorningBanner(roads, stations, events, errors) {
   const minorRisk = []; // vanlig halkrisk – visas som info i grönt läge
   roads.forEach(r => {
     const code = r.ConditionCode || 1;
-    const where = r.LocationText || "E4";
+    const where = r.LocationText || ROAD.label;
     const range = lonRange(r.Geometry?.WGS84);
     const routes = range ? routesForLon(range[0], range[1]) : [];
     const texts = (r.Warning || []).map(w => w.toLowerCase());
@@ -694,10 +714,10 @@ function updateMorningBanner(roads, stations, events, errors) {
   }).join("");
 
   if (level === "danger") {
-    title.textContent = "Varning längs E4";
+    title.textContent = `Varning längs ${ROAD.label}`;
     details.textContent = warnings.join(" • ");
   } else if (level === "warn") {
-    title.textContent = "Observera längs E4";
+    title.textContent = `Observera längs ${ROAD.label}`;
     details.textContent = warnings.join(" • ");
   } else if (level === "unknown") {
     title.textContent = "Inga varningar hittade – men datan är ofullständig";
@@ -705,7 +725,7 @@ function updateMorningBanner(roads, stations, events, errors) {
       ? "Någon del kunde inte hämtas (se felrutan). Grönt kan inte bekräftas."
       : `Någon sträcka saknar aktuell mätning (senaste ${MAX_AGE_MIN} min). Grönt kan inte bekräftas där.`;
   } else {
-    title.textContent = "Inga varningar längs E4";
+    title.textContent = `Inga varningar längs ${ROAD.label}`;
     const tempTxt = minSurfTemp !== null ? ` Lägsta vägytetemperatur: ${minSurfTemp} °C.` : "";
     const riskTxt = minorRisk.length ? ` Trafikverket: risk för halka (${minorRisk.join(", ")}) – kör efter väglaget.` : "";
     details.textContent = `Ingen blixthalka, dålig sikt, mycket besvärligt väglag eller större trafikstörning.${riskTxt}${tempTxt}`;
@@ -714,14 +734,14 @@ function updateMorningBanner(roads, stations, events, errors) {
 
 function renderRoad(items) {
   const el = document.getElementById("roadList");
-  if (!items.length) { el.innerHTML = '<span class="meta">Inga väglagsrapporter på E4 just nu.</span>'; return; }
+  if (!items.length) { el.innerHTML = `<span class="meta">Inga väglagsrapporter på ${ROAD.label} just nu.</span>`; return; }
   el.innerHTML = items.map(r => {
     const code = r.ConditionCode || 1;
     const badgeClass = code >= 3 ? "badge-danger" : (code === 2 ? "badge-warn" : "badge-ok");
     return `
       <div class="item">
         <span class="badge ${badgeClass}">${r.ConditionText || "Okänt väglag"}</span>
-        <div><strong>${r.LocationText || "E4"}</strong></div>
+        <div><strong>${r.LocationText || ROAD.label}</strong></div>
         ${r.Warning?.length ? `<div style="color:#fbbf24;font-size:0.9rem;">Varning: ${r.Warning.join(", ")}</div>` : ""}
         ${r.ConditionInfo?.length ? `<div>Vägbana: ${r.ConditionInfo.join(", ")}</div>` : ""}
         ${r.Cause?.length ? `<div>Orsak: ${r.Cause.join(", ")}</div>` : ""}
@@ -812,7 +832,7 @@ function renderCameras(cams) {
   cameraLayer.clearLayers();
   homeLayer.clearLayers();
 
-  // Grön hemmapunkt för Tystberga vid E4
+  // Grön hemmapunkt
   const tystbergaCoords = HOME;
   L.circleMarker(tystbergaCoords, {
     radius: 8,
@@ -821,7 +841,7 @@ function renderCameras(cams) {
     weight: 2,
     opacity: 1,
     fillOpacity: 0.95
-  }).bindPopup("<strong>Tystberga (E4)</strong><br><small>Hemposition – söderut mot Nyköping, norrut mot Södertälje</small>").addTo(homeLayer);
+  }).bindPopup(`<strong>${esc(HOME_NAME)}</strong><br><small>Hemposition</small>`).addTo(homeLayer);
 
   // Bara kameror i vitlistan, i körordning
   const filtered = cams
@@ -868,7 +888,7 @@ function renderCameras(cams) {
 
 // Kort platsbeskrivning, utan länsnamnet i slutet
 function eventPlace(d) {
-  return (d.LocationDescriptor || "E4")
+  return (d.LocationDescriptor || ROAD.label)
     .replace(/\s+i\s+\S+\s+län\s*\([A-ZÅÄÖ]+\)\.?\s*$/i, "")
     .trim();
 }
@@ -890,13 +910,13 @@ function renderEvents(situations, fetchedOk) {
     return [];
   }
 
-  // Plocka ut E4-händelser på sträckan, varje händelse bara en gång
+  // Plocka ut händelser på vägen och inom någon sträcka, varje händelse bara en gång
   const seen = new Set();
   const all = [];
   situations.forEach(s => (s.Deviation || []).forEach(d => {
-    if (d.RoadNumberNumeric !== 4 || seen.has(d.Id)) return;
+    if (d.RoadNumberNumeric !== ROAD.number || seen.has(d.Id)) return;
     const coords = parsePointWKT(d.Geometry?.Point?.WGS84 || d.Geometry?.WGS84);
-    if (!coords || coords[1] < EVENT_WEST_LIMIT) return;
+    if (!coords || routesForLon(coords[1]).length === 0) return;
     seen.add(d.Id);
     all.push({ d, coords });
   }));
@@ -966,7 +986,31 @@ function formatTime(iso) {
   return d.toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
 }
 
-fetchAll();
+// Sätt rubriker från inställningarna
+document.title = PAGE_TITLE;
+document.getElementById("pageTitle").textContent = PAGE_TITLE;
+document.getElementById("homeLegend").textContent = HOME_NAME;
+document.querySelectorAll(".road-label").forEach(h => {
+  h.textContent = h.dataset.text.replace("{road}", ROAD.label);
+});
+
+// Automatisk uppdatering. Installerad app har ingen "dra för att ladda om", så sidan
+// hämtar ny data själv när den visas igen och med jämna mellanrum medan den är öppen.
+let lastFetch = 0;
+let fetching = false;
+async function refresh() {
+  if (fetching) return;
+  fetching = true;
+  try { await fetchAll(); } finally { fetching = false; lastFetch = Date.now(); }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && Date.now() - lastFetch > REFRESH_MIN_AGE_SEC * 1000) refresh();
+});
+setInterval(() => {
+  if (document.visibilityState === "visible") refresh();
+}, REFRESH_INTERVAL_MIN * 60 * 1000);
+
+refresh();
 </script>
 </body>
 </html>
