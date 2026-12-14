@@ -178,6 +178,18 @@
     opacity: 0.45;
     border-style: dashed;
   }
+  .event-pin {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 800;
+    line-height: 18px;
+    text-align: center;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.65);
+  }
 
   .leaflet-popup-content {
     color: #11161d;
@@ -258,6 +270,11 @@
       <h2>Vägväderstationer (Nyköping – Södertälje)</h2>
       <div id="weatherList"><span class="meta">Laddar...</span></div>
     </div>
+
+    <div class="card">
+      <h2>Händelser på E4 just nu</h2>
+      <div id="eventList"><span class="meta">Laddar...</span></div>
+    </div>
   </div>
 
   <h2 style="font-size:1.05rem; margin-bottom:10px;">Karta: Kameror, väderstationer & Tystberga längs E4</h2>
@@ -266,6 +283,8 @@
     <span><span class="legend-dot" style="background:#22c55e;"></span>Tystberga (hemposition)</span>
     <span><span class="legend-dot" style="background:#3b82f6;"></span>Vägkameror (klicka för bild)</span>
     <span><span class="legend-dot" style="background:#38bdf8;"></span>Vägväderstationer (vägyta °C)</span>
+    <span><span class="legend-dot" style="background:#ef4444;"></span>Olycka / hinder</span>
+    <span><span class="legend-dot" style="background:#f59e0b;"></span>Vägarbete / övrig händelse</span>
   </div>
 
   <h2 style="font-size:1.05rem; margin-bottom:12px;">Vägkameror längs E4 (söderifrån → norrut)</h2>
@@ -349,6 +368,16 @@ const ROAD_WARN_VIS    = ["snörök", "snödrev"];    // påverkar sikten
 // så "fläckvis …" ingår INTE (förekommer 4–7 ggr oftare → falsklarm).
 const ROAD_INFO_RUTS = ["moddsträngar", "moddig vägbana", "is med bart i hjulspår"];
 
+// --- Händelser (Trafikverkets objekttyp Situation) ---
+// Sökrutan når även E4 väster om Nyköping (mot Norrköping). Händelser väster om denna
+// longitud ligger utanför sträckan och visas inte.
+const EVENT_WEST_LIMIT = 16.95;
+// Händelsetyper som alltid ger röd varning när de är aktiva
+const EVENT_DANGER_TYPES = ["olycka", "hinder"];
+// Övriga aktiva händelser ger gul varning från denna påverkansgrad
+// (Trafikverkets SeverityCode: 2 liten, 4 stor, 5 mycket stor påverkan)
+const EVENT_WARN_SEVERITY = 4;
+
 // Trafikverkets orsaker (Cause) som betyder blixthalka
 const CAUSE_FLASH = ["underkylt regn"];
 // Återfrysning: båda orsakerna samtidigt (egen tolkning, utvärderas)
@@ -366,6 +395,13 @@ L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_D
 const cameraLayer = L.layerGroup().addTo(map);
 const weatherLayer = L.layerGroup().addTo(map);
 const homeLayer = L.layerGroup().addTo(map);
+const eventLayer = L.layerGroup().addTo(map);
+
+// Text från Trafikverket skrivs in i sidan – gör den ofarlig först
+function esc(text) {
+  return String(text ?? "").replace(/[&<>"']/g, ch =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
 
 function parsePointWKT(wkt) {
   if (!wkt) return null;
@@ -428,24 +464,36 @@ async function fetchAll() {
       </FILTER>
     </QUERY>`;
 
-  const [roadRes, weatherRes, camRes] = await Promise.allSettled([
+  const situationQuery = `
+    <QUERY objecttype="Situation" namespace="road.trafficinfo" schemaversion="1.6">
+      <FILTER>
+        <EQ name="Deviation.RoadNumberNumeric" value="4" />
+        <WITHIN name="Deviation.Geometry.Point.WGS84" shape="box" value="${BBOX}" />
+      </FILTER>
+    </QUERY>`;
+
+  const [roadRes, weatherRes, camRes, sitRes] = await Promise.allSettled([
     queryTrafikverket(roadQuery),
     queryTrafikverket(weatherQuery),
-    queryTrafikverket(cameraQuery)
+    queryTrafikverket(cameraQuery),
+    queryTrafikverket(situationQuery)
   ]);
 
   const errors = [];
   const roads = roadRes.status === "fulfilled" ? (roadRes.value.RoadCondition || []) : [];
   const weathers = weatherRes.status === "fulfilled" ? (weatherRes.value.WeatherMeasurepoint || []) : [];
   const cameras = camRes.status === "fulfilled" ? (camRes.value.Camera || []) : [];
+  const situations = sitRes.status === "fulfilled" ? (sitRes.value.Situation || []) : [];
 
   if (roadRes.status !== "fulfilled") errors.push("Väglag: " + roadRes.reason.message);
   if (weatherRes.status !== "fulfilled") errors.push("Väderstationer: " + weatherRes.reason.message);
   if (camRes.status !== "fulfilled") errors.push("Kameror: " + camRes.reason.message);
+  if (sitRes.status !== "fulfilled") errors.push("Händelser: " + sitRes.reason.message);
 
   renderRoad(roads);
   const validStations = renderWeather(weathers);
   const allBounds = renderCameras(cameras);
+  const activeEvents = renderEvents(situations, sitRes.status === "fulfilled");
 
   // Lägg till väderstationernas koordinater i kartans zoom-ram
   validStations.forEach(p => {
@@ -457,7 +505,7 @@ async function fetchAll() {
     map.fitBounds(allBounds, { padding: [30, 30] });
   }
 
-  updateMorningBanner(roads, validStations, errors);
+  updateMorningBanner(roads, validStations, activeEvents, errors);
 
   if (errors.length) {
     showError("Delvis fel: " + errors.join(" | "));
@@ -467,7 +515,7 @@ async function fetchAll() {
   document.getElementById("lastUpdated").textContent = `Senast uppdaterad kl. ${nu}`;
 }
 
-function updateMorningBanner(roads, stations, errors) {
+function updateMorningBanner(roads, stations, events, errors) {
   const banner = document.getElementById("statusBanner");
   const title = document.getElementById("statusTitle");
   const details = document.getElementById("statusDetails");
@@ -548,16 +596,24 @@ function updateMorningBanner(roads, stations, errors) {
   if (waterOnCold.length)  raise("danger", `Blixthalka – vatten på vägbana vid ${WATER_FREEZE_LIMIT} °C eller kallare: ${waterOnCold.join(", ")}`);
   if (poorVis.length)      raise("danger", `Dålig sikt (under ${VIS_LIMIT} m): ${poorVis.join(", ")}`);
 
+  // --- Händelser: olyckor, hinder och vägarbeten med stor påverkan ---
+  events.forEach(d => {
+    const type = (d.MessageType || "").toLowerCase();
+    const text = `${d.MessageCode || d.MessageType} – ${eventPlace(d)}`;
+    if (EVENT_DANGER_TYPES.includes(type)) raise("danger", text);
+    else if ((d.SeverityCode || 0) >= EVENT_WARN_SEVERITY) raise("warn", `${text} (${d.SeverityText})`);
+  });
+
   // Inga varningar MEN något anrop misslyckades → kan inte bekräfta grönt
   if (level === "ok" && errors.length) level = "unknown";
 
   banner.className = "status-banner status-" + level;
 
   if (level === "danger") {
-    title.textContent = "Varning: Blixthalka, dålig sikt eller mycket besvärligt väglag";
+    title.textContent = "Varning längs E4";
     details.textContent = warnings.join(" • ");
   } else if (level === "warn") {
-    title.textContent = "Observera: Nedsatt sikt eller spårig vägbana";
+    title.textContent = "Observera längs E4";
     details.textContent = warnings.join(" • ");
   } else if (level === "unknown") {
     title.textContent = "Inga varningar hittade – men datan är ofullständig";
@@ -566,7 +622,7 @@ function updateMorningBanner(roads, stations, errors) {
     title.textContent = "Inga varningar längs E4";
     const tempTxt = minSurfTemp !== null ? ` Lägsta vägytetemperatur: ${minSurfTemp} °C.` : "";
     const riskTxt = minorRisk.length ? ` Trafikverket: risk för halka (${minorRisk.join(", ")}) – kör efter väglaget.` : "";
-    details.textContent = `Ingen blixthalka, dålig sikt eller mycket besvärligt väglag.${riskTxt}${tempTxt}`;
+    details.textContent = `Ingen blixthalka, dålig sikt, mycket besvärligt väglag eller större trafikstörning.${riskTxt}${tempTxt}`;
   }
 }
 
@@ -721,6 +777,100 @@ function renderCameras(cams) {
   }).join("");
 
   return bounds;
+}
+
+// Kort platsbeskrivning, utan länsnamnet i slutet
+function eventPlace(d) {
+  return (d.LocationDescriptor || "E4")
+    .replace(/\s+i\s+\S+\s+län\s*\([A-ZÅÄÖ]+\)\.?\s*$/i, "")
+    .trim();
+}
+
+// Aktiv = inte vilande, har börjat och har inte tagit slut
+function isActiveEvent(d, now) {
+  if (d.Suspended) return false;
+  if (d.StartTime && new Date(d.StartTime) > now) return false;
+  if (d.EndTime && new Date(d.EndTime) < now) return false;
+  return true;
+}
+
+function renderEvents(situations, fetchedOk) {
+  const el = document.getElementById("eventList");
+  eventLayer.clearLayers();
+
+  if (!fetchedOk) {
+    el.innerHTML = '<span class="meta">Kunde inte hämtas – se felrutan.</span>';
+    return [];
+  }
+
+  // Plocka ut E4-händelser på sträckan, varje händelse bara en gång
+  const seen = new Set();
+  const all = [];
+  situations.forEach(s => (s.Deviation || []).forEach(d => {
+    if (d.RoadNumberNumeric !== 4 || seen.has(d.Id)) return;
+    const coords = parsePointWKT(d.Geometry?.Point?.WGS84 || d.Geometry?.WGS84);
+    if (!coords || coords[1] < EVENT_WEST_LIMIT) return;
+    seen.add(d.Id);
+    all.push({ d, coords });
+  }));
+
+  const now = new Date();
+  const active = all.filter(e => isActiveEvent(e.d, now))
+    .sort((a, b) => (b.d.SeverityCode || 0) - (a.d.SeverityCode || 0));
+  // "Vilande" (Suspended): egen tolkning, inte dokumenterad – verkar betyda att arbetet
+  // inte pågår just nu (olyckor har aldrig flaggan). Avstängda körfält kan ändå finnas
+  // kvar, därför listas de hopfällt i stället för att döljas.
+  const inactive = all.filter(e => !isActiveEvent(e.d, now));
+
+  const fmtEnd = iso => iso
+    ? new Date(iso).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    : "tills vidare";
+
+  active.forEach(({ d, coords }) => {
+    const danger = EVENT_DANGER_TYPES.includes((d.MessageType || "").toLowerCase());
+    const pin = L.divIcon({
+      className: "",
+      html: `<div class="event-pin" style="background:${danger ? "#ef4444" : "#f59e0b"};">!</div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11]
+    });
+    L.marker(coords, { icon: pin }).bindPopup(`
+      <strong>${esc(d.MessageCode || d.MessageType)}</strong><br>
+      <small>${esc(eventPlace(d))}</small><br>
+      ${d.Message ? `${esc(d.Message.trim())}<br>` : ""}
+      <small>${esc(d.SeverityText || "")} · till ${esc(fmtEnd(d.EndTime))}</small>
+    `).addTo(eventLayer);
+  });
+
+  const inactiveTxt = inactive.length ? `
+    <details style="margin-top:8px;">
+      <summary class="meta" style="cursor:pointer;">${inactive.length} vilande eller planerade vägarbeten på sträckan</summary>
+      ${inactive.map(({ d }) => `
+        <div class="item" style="opacity:0.75;">
+          <div><strong>${esc(d.MessageCode || d.MessageType)}</strong> – ${esc(eventPlace(d))}</div>
+          ${d.Message ? `<div class="meta">${esc(d.Message.trim())}</div>` : ""}
+          <div class="meta">${esc(d.SeverityText || "")} · till ${esc(fmtEnd(d.EndTime))}</div>
+        </div>`).join("")}
+    </details>` : "";
+
+  if (!active.length) {
+    el.innerHTML = `<span class="meta">Inga pågående händelser på sträckan.</span>${inactiveTxt}`;
+    return [];
+  }
+
+  el.innerHTML = active.map(({ d }) => {
+    const danger = EVENT_DANGER_TYPES.includes((d.MessageType || "").toLowerCase());
+    const badge = danger ? "badge-danger" : ((d.SeverityCode || 0) >= EVENT_WARN_SEVERITY ? "badge-warn" : "badge-ok");
+    return `
+      <div class="item">
+        <span class="badge ${badge}">${esc(d.MessageCode || d.MessageType)}</span>
+        <div><strong>${esc(eventPlace(d))}</strong></div>
+        ${d.Message ? `<div>${esc(d.Message.trim())}</div>` : ""}
+        <div class="meta">${esc(d.SeverityText || "")} · ${esc(d.AffectedDirection || "")} · pågår till ${esc(fmtEnd(d.EndTime))}</div>
+      </div>`;
+  }).join("") + inactiveTxt;
+
+  return active.map(e => e.d);
 }
 
 function formatTime(iso) {
