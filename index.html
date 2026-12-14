@@ -678,11 +678,16 @@ function updateMorningBanner(roads, stations, events, errors) {
 
   // Nivå per sträcka. Sträckor utan aktuell station börjar som okänd.
   const RANK = { ok: 0, unknown: 1, warn: 2, danger: 3 };
+  // En sträcka kan bara bli grön om minst hälften av dess stationer har användbar
+  // data. Färre än så = okänt läge (för tunt underlag för ett grönt besked).
   const routeLevel = {};
   const routeCount = {};
+  const routeCoverage = {};
   ROUTES.forEach(r => {
-    const hasStation = stations.some(p => lookup(p.Name, "stations")?.route === r.name);
-    routeLevel[r.name] = hasStation ? "ok" : "unknown";
+    const usableCount = stations.filter(p => lookup(p.Name, "stations")?.route === r.name).length;
+    const total = r.stations.length;
+    routeCoverage[r.name] = { usable: usableCount, total };
+    routeLevel[r.name] = usableCount > 0 && usableCount * 2 >= total ? "ok" : "unknown";
     routeCount[r.name] = 0;
   });
 
@@ -778,8 +783,12 @@ function updateMorningBanner(roads, stations, events, errors) {
   routeEl.innerHTML = ROUTES.map(r => {
     const lv = routeLevel[r.name];
     const n = routeCount[r.name];
+    const cov = routeCoverage[r.name];
+    const parts = [];
+    if (n && lv !== "ok" && lv !== "unknown") parts.push(`${n} st`);
+    if (cov.usable < cov.total) parts.push(`${cov.usable} av ${cov.total} stationer`);
     return `<span><span class="legend-dot" style="background:${DOT[lv]};"></span>` +
-      `<strong>${esc(r.name)}:</strong> ${LABEL[lv]}${n && lv !== "ok" ? ` (${n})` : ""}</span>`;
+      `<strong>${esc(r.name)}:</strong> ${LABEL[lv]}${parts.length ? ` (${parts.join(", ")})` : ""}</span>`;
   }).join("");
 
   if (level === "danger") {
