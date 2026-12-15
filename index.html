@@ -734,8 +734,12 @@ function updateMorningBanner(roads, stations, events, errors) {
         (routes.length ? routes : ROUTES.map(x => x.name)).forEach(n => flashRiskRoutes.add(n));
       }
     }
-    if (CAUSE_REFREEZE.every(c => causes.includes(c)))
-      raise("danger", `Blixthalka – smältvatten och fallande temperatur (${where})`, routes);
+    // Återfrysning (egen tolkning): röd bara vid kod ≥ 3, annars gul risk.
+    // Stationerna höjer till röd via grip < GRIP_LIMIT eller vatten ≤ WATER_FREEZE_LIMIT.
+    if (CAUSE_REFREEZE.every(c => causes.includes(c))) {
+      if (code >= 3) raise("danger", `Blixthalka – smältvatten och fallande temperatur (${where})`, routes);
+      else raise("warn", `Risk för återfrysning – smältvatten och fallande temperatur (${where})`, routes);
+    }
     const ruts = (r.ConditionInfo || []).filter(c => ROAD_INFO_RUTS.includes(c.trim().toLowerCase()));
     if (ruts.length) raise("warn", `Spårigt – ${ruts.join(", ")} (${where})`, routes);
     if (code === 2) minorRisk.push(where);
