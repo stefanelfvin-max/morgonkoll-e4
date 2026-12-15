@@ -455,6 +455,8 @@ const PRECIP_SV = {
 };
 // Underkylt regn fryser direkt på vägbanan – alltid röd varning
 const FREEZING_PRECIP = ["freezingRain", "freezingDrizzle"];
+// Nederbörd som INTE bekräftar Trafikverkets varning för underkylt regn
+const NO_FLASH_PRECIP = ["no", "snow"];
 
 function precipText(code) {
   if (!code) return "Ingen nederbörd";
@@ -709,6 +711,7 @@ function updateMorningBanner(roads, stations, events, errors) {
   // Varnar bara för toppklasserna och vissa varningstexter. "Besvärligt (risk för)"
   // och "Risk för halka" är vanlig vinterhalka och ger INTE varning (för många falsklarm).
   const minorRisk = []; // vanlig halkrisk – visas som info i grönt läge
+  const flashRiskRoutes = new Set(); // sträckor där Trafikverket varnar för underkylt regn
   roads.forEach(r => {
     const code = r.ConditionCode || 1;
     const where = r.LocationText || ROAD.label;
@@ -721,8 +724,16 @@ function updateMorningBanner(roads, stations, events, errors) {
     if (code >= 3) raise("danger", `${r.ConditionText} (${where})`, routes);   // Mycket besvärligt / Is- och snövägbana
     if (has(ROAD_WARN_DANGER)) raise("danger", `Hal vägbana (${where})`, routes);
     if (has(ROAD_WARN_VIS))    raise("warn", `Nedsatt sikt – ${r.Warning.join(", ")} (${where})`, routes);
-    if (CAUSE_FLASH.some(c => causes.includes(c)))
-      raise("danger", `Blixthalka – Trafikverket: underkylt regn (${where})`, routes);
+    // Underkylt regn som orsak: röd bara vid kod ≥ 3, annars gul risk.
+    // Stationerna nedan höjer till röd om nederbörd faktiskt kommer.
+    if (CAUSE_FLASH.some(c => causes.includes(c))) {
+      if (code >= 3) {
+        raise("danger", `Blixthalka – Trafikverket: underkylt regn (${where})`, routes);
+      } else {
+        raise("warn", `Risk för blixthalka – Trafikverket: underkylt regn väntas (${where})`, routes);
+        (routes.length ? routes : ROUTES.map(x => x.name)).forEach(n => flashRiskRoutes.add(n));
+      }
+    }
     if (CAUSE_REFREEZE.every(c => causes.includes(c)))
       raise("danger", `Blixthalka – smältvatten och fallande temperatur (${where})`, routes);
     const ruts = (r.ConditionInfo || []).filter(c => ROAD_INFO_RUTS.includes(c.trim().toLowerCase()));
@@ -745,8 +756,13 @@ function updateMorningBanner(roads, stations, events, errors) {
     const vis = obs.Air?.VisibleDistance?.Value;
     const grip = obs.Surface?.Grip?.Value;
 
-    if (FREEZING_PRECIP.includes(obs.Weather?.Precipitation))
+    const precip = obs.Weather?.Precipitation;
+    if (FREEZING_PRECIP.includes(precip))
       raise("danger", `Blixthalka – underkylt regn vid ${p.Name}`, routes);
+    // Bekräftelse: Trafikverket varnar för underkylt regn OCH stationen ser nederbörd på kall vägyta
+    else if (precip && !NO_FLASH_PRECIP.includes(precip) && num(surf) && surf <= 0
+             && routes.some(n => flashRiskRoutes.has(n)))
+      raise("danger", `Blixthalka – ${precipText(precip).toLowerCase()} på ${surf} °C vägyta vid ${p.Name} (Trafikverket varnar för underkylt regn)`, routes);
     if (num(grip)) {
       if (grip < GRIP_LIMIT && !obs.Surface?.Snow)
         raise("danger", `Blixthalka – lågt väggrepp utan snö: ${p.Name} grip ${grip} (gräns ${GRIP_LIMIT})`, routes);
