@@ -12,6 +12,7 @@ import csv
 import json
 import os
 import sys
+import time
 import urllib.request
 from datetime import datetime, timezone
 
@@ -69,6 +70,18 @@ def fetch(api_key):
     return result.get("WeatherMeasurepoint", [])
 
 
+def fetch_with_retry(api_key, attempts=3, wait_s=20):
+    """Försöker igen om Trafikverket inte svarar – enstaka hack ska inte ge rött kryss."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return fetch(api_key)
+        except Exception as e:
+            print(f"Försök {attempt} av {attempts} misslyckades: {e}")
+            if attempt == attempts:
+                raise
+            time.sleep(wait_s)
+
+
 def value(obj, *path):
     """Plockar ut ett nästlat värde, eller None om något led saknas."""
     for key in path:
@@ -111,7 +124,7 @@ def main():
         sys.exit("TRAFIKVERKET_KEY saknas")
 
     collected_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    points = fetch(api_key)
+    points = fetch_with_retry(api_key)
 
     rows = [
         to_row(p, collected_at)
