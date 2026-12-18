@@ -1,8 +1,13 @@
 """Hämtar aktuella mätvärden från Trafikverkets vägväderstationer längs E4
 och lägger till dem i en CSV-fil per månad (data/weather-ÅÅÅÅ-MM.csv).
 
-Körs av GitHub Actions var tionde minut. Samma mätning sparas bara en gång,
-även om skriptet körs flera gånger innan stationen rapporterat nytt värde.
+Körs av GitHub Actions, som i praktiken bara startar skriptet ungefär en gång
+i timmen. Därför hämtas alla mätningar från de senaste två timmarna
+(WeatherObservation), inte bara den senaste. Samma mätning sparas bara en
+gång, så överlappet mellan körningarna gör inget.
+
+Om historikfrågan skulle misslyckas sparas bara den senaste mätningen,
+som förut.
 
 Användning:  python collect_weather.py <mapp där data/ ska ligga>
 API-nyckeln läses från miljövariabeln TRAFIKVERKET_KEY.
@@ -21,6 +26,10 @@ ENDPOINT = "https://api.trafikinfo.trafikverket.se/v2/data.json"
 # Samma sökruta och stationer som i index.html
 BBOX = "16.70 58.65, 17.66 59.205"
 STATIONS = {"svärta", "brohagen", "lillsjön", "järna", "södertälje"}
+
+# Hur långt bakåt varje körning hämtar. Ska vara längre än det längsta
+# glappet mellan två körningar (just nu upp till ca 1,5 timme).
+HISTORY = "-0.02:00:00"   # dagar.timmar:minuter:sekunder
 
 COLUMNS = [
     "sample_time",      # mättid från stationen (svensk tid med tidszon)
@@ -46,15 +55,11 @@ COLUMNS = [
 ]
 
 
-def fetch(api_key):
+def post(api_key, query_body):
     query = f"""
 <REQUEST>
   <LOGIN authenticationkey="{api_key}" />
-  <QUERY objecttype="WeatherMeasurepoint" schemaversion="2.1">
-    <FILTER>
-      <WITHIN name="Geometry.WGS84" shape="box" value="{BBOX}" />
-    </FILTER>
-  </QUERY>
+{query_body}
 </REQUEST>"""
     req = urllib.request.Request(
         ENDPOINT,
@@ -67,14 +72,40 @@ def fetch(api_key):
     result = data["RESPONSE"]["RESULT"][0]
     if "ERROR" in result:
         raise RuntimeError(result["ERROR"].get("MESSAGE", result["ERROR"]))
+    return result
+
+
+def fetch_points(api_key):
+    """Stationerna i sökrutan, var och en med sin senaste mätning."""
+    result = post(api_key, f"""  <QUERY objecttype="WeatherMeasurepoint" schemaversion="2.1">
+    <FILTER>
+      <WITHIN name="Geometry.WGS84" shape="box" value="{BBOX}" />
+    </FILTER>
+  </QUERY>""")
     return result.get("WeatherMeasurepoint", [])
 
 
-def fetch_with_retry(api_key, attempts=3, wait_s=20):
+def fetch_history(api_key, ids):
+    """Alla mätningar från de senaste två timmarna för stationerna i ids."""
+    eq = "\n".join(f'        <EQ name="Measurepoint.Id" value="{i}" />' for i in ids)
+    result = post(api_key, f"""  <QUERY objecttype="WeatherObservation" schemaversion="2.1">
+    <FILTER>
+      <AND>
+        <GT name="Sample" value="$dateadd({HISTORY})" />
+        <OR>
+{eq}
+        </OR>
+      </AND>
+    </FILTER>
+  </QUERY>""")
+    return result.get("WeatherObservation", [])
+
+
+def with_retry(func, *args, attempts=3, wait_s=20):
     """Försöker igen om Trafikverket inte svarar – enstaka hack ska inte ge rött kryss."""
     for attempt in range(1, attempts + 1):
         try:
-            return fetch(api_key)
+            return func(*args)
         except Exception as e:
             print(f"Försök {attempt} av {attempts} misslyckades: {e}")
             if attempt == attempts:
@@ -91,11 +122,10 @@ def value(obj, *path):
     return obj
 
 
-def to_row(point, collected_at):
-    obs = point.get("Observation") or {}
+def to_row(obs, station, collected_at):
     return {
         "sample_time": obs.get("Sample"),
-        "station": point.get("Name"),
+        "station": station,
         "air_temp": value(obs, "Air", "Temperature", "Value"),
         "surface_temp": value(obs, "Surface", "Temperature", "Value"),
         "dewpoint": value(obs, "Air", "Dewpoint", "Value"),
@@ -124,31 +154,54 @@ def main():
         sys.exit("TRAFIKVERKET_KEY saknas")
 
     collected_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    points = fetch_with_retry(api_key)
+    points = with_retry(fetch_points, api_key)
+    wanted = [p for p in points if (p.get("Name") or "").strip().lower() in STATIONS]
+    names = {p.get("Id"): p.get("Name") for p in wanted}
+    print(f"Hämtade {len(points)} stationer, {len(wanted)} i listan")
 
+    # Den senaste mätningen per station – den har vi alltid
     rows = [
-        to_row(p, collected_at)
-        for p in points
-        if (p.get("Name") or "").strip().lower() in STATIONS
-        and (p.get("Observation") or {}).get("Sample")
+        to_row(p["Observation"], p.get("Name"), collected_at)
+        for p in wanted
+        if (p.get("Observation") or {}).get("Sample")
     ]
-    print(f"Hämtade {len(points)} stationer, {len(rows)} i listan")
+
+    # Plus allt från de senaste två timmarna. Går det inte, nöjer vi oss med ovan.
+    try:
+        history = with_retry(fetch_history, api_key, list(names), attempts=2)
+        for obs in history:
+            mp = obs.get("Measurepoint") or {}
+            station = names.get(mp.get("Id")) or mp.get("Name")
+            if station and obs.get("Sample"):
+                rows.append(to_row(obs, station, collected_at))
+        print(f"Historik: {len(history)} mätningar")
+    except Exception as e:
+        print(f"Historiken gick inte att hämta, sparar bara senaste mätningen: {e}")
+
+    rows.sort(key=lambda r: (r["sample_time"], r["station"]))
 
     added = 0
+    seen_by_path = {}
     for row in rows:
         month = row["sample_time"][:7]  # "2026-12"
         path = os.path.join(out_dir, "data", f"weather-{month}.csv")
         os.makedirs(os.path.dirname(path), exist_ok=True)
 
-        # Läs vilka mätningar som redan finns, så att inget sparas två gånger
-        seen = set()
-        exists = os.path.exists(path)
-        if exists:
-            with open(path, newline="", encoding="utf-8") as f:
-                seen = {(r["station"], r["sample_time"]) for r in csv.DictReader(f)}
-        if (row["station"], row["sample_time"]) in seen:
-            continue
+        # Läs en gång per fil vilka mätningar som redan finns
+        if path not in seen_by_path:
+            seen = set()
+            if os.path.exists(path):
+                with open(path, newline="", encoding="utf-8") as f:
+                    seen = {(r["station"], r["sample_time"]) for r in csv.DictReader(f)}
+            seen_by_path[path] = seen
+        seen = seen_by_path[path]
 
+        key = (row["station"], row["sample_time"])
+        if key in seen:
+            continue
+        seen.add(key)
+
+        exists = os.path.exists(path)
         with open(path, "a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=COLUMNS)
             if not exists:
