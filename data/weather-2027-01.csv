@@ -1,0 +1,5 @@
+sample_time,station,air_temp,surface_temp,dewpoint,grip,visibility_m,precipitation,surface_ice,surface_snow,surface_water,water_depth_mm,ice_depth_mm,snow_depth_mm,humidity_pct,rain_10min_mm,precip_10min_mm,wind_avg_10min,wind_max_10min,collected_at
+2027-01-01T00:00:03.000+01:00,Svärta,-1.4,-0.7,-1.7,0.81,20000,no,False,False,True,0.08,0,0,98,0,0,2.4,3.4,2026-12-31T23:07:39Z
+2027-01-01T00:00:03.001+01:00,Brohagen,-2.1,-1.1,-2.2,,19576,no,,,,,,,98.8,0,0,1,1.9,2026-12-31T23:07:39Z
+2027-01-01T00:00:03.001+01:00,Järna,-1.1,0.4,-1.1,,345,no,,,,,,,100,0,0,0.3,0.7,2026-12-31T23:07:39Z
+2027-01-01T00:00:03.001+01:00,Lillsjön,-1.4,-0.4,-1.6,0.81,328,no,False,False,True,0.08,0,0,98.5,0,0,0.9,1.5,2026-12-31T23:07:39Z
